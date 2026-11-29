@@ -1,6 +1,7 @@
 import { ArrowLeft, Users } from "lucide-react";
 import { Form, Link, data } from "react-router";
 import type { Route } from "./+types/instructor.$courseId.analytics";
+import { AnalyticsRate } from "~/components/instructor/analytics-rate";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { UserRole } from "~/db/schema";
@@ -192,15 +193,11 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
                           color="bg-primary"
                         />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 tabular-nums">
-                        <span className="font-medium">
-                          {lesson.openedCount === 0
-                            ? "—"
-                            : `${Math.round((lesson.completedCount / lesson.openedCount) * 100)}%`}
-                        </span>
-                        <span className="ml-2 text-xs text-muted-foreground">
-                          {lesson.completedCount} / {lesson.openedCount}
-                        </span>
+                      <td className="px-3 py-3">
+                        <AnalyticsRate
+                          numerator={lesson.completedCount}
+                          denominator={lesson.openedCount}
+                        />
                       </td>
                     </tr>
                   ))}
