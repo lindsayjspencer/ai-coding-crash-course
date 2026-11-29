@@ -9,6 +9,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { getCourseById } from "~/services/courseService";
 import {
   getCourseLessonAnalytics,
+  getCourseQuizAnalytics,
   type EnrollmentCohort,
 } from "~/services/courseAnalyticsService";
 import { getUserById } from "~/services/userService";
@@ -55,6 +56,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     course: { id: course.id, title: course.title },
     cohort,
     ...getCourseLessonAnalytics(course.id, cohort, now),
+    quizzes: getCourseQuizAnalytics([course.id], cohort, now),
   };
 }
 
@@ -92,7 +94,7 @@ function LessonCountBar({
 }
 
 export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
-  const { cohort, course, learnerCount, lessons } = loaderData;
+  const { cohort, course, learnerCount, lessons, quizzes } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 p-6 lg:p-8">
@@ -197,6 +199,65 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
                         <AnalyticsRate
                           numerator={lesson.completedCount}
                           denominator={lesson.openedCount}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <h2 className="mb-4 text-lg font-semibold">Quiz performance</h2>
+          {quizzes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              This course has no quizzes yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-3 py-2 font-medium">
+                      Quiz
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-medium">
+                      Learners who attempted
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-medium">
+                      First-attempt pass rate
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-medium">
+                      Eventual pass rate
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {quizzes.map((quiz) => (
+                    <tr key={quiz.id}>
+                      <th scope="row" className="px-3 py-3 font-medium">
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          {quiz.lessonTitle}
+                        </span>
+                        {quiz.title}
+                      </th>
+                      <td className="px-3 py-3 tabular-nums">
+                        {quiz.attemptedCount}
+                      </td>
+                      <td className="px-3 py-3">
+                        <AnalyticsRate
+                          numerator={quiz.firstPassCount}
+                          denominator={quiz.attemptedCount}
+                        />
+                      </td>
+                      <td className="px-3 py-3">
+                        <AnalyticsRate
+                          numerator={quiz.eventualPassCount}
+                          denominator={quiz.attemptedCount}
                         />
                       </td>
                     </tr>
