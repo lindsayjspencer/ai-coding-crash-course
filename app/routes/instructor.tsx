@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
-import { getEnrollmentCountForCourse } from "~/services/enrollmentService";
+import { getInstructorEnrollmentCounts } from "~/services/enrollmentService";
 import { getCurrentUserId } from "~/lib/session";
 import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
@@ -37,10 +37,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const instructorCourses = getCoursesByInstructor(currentUserId);
+  const { enrollmentCount, countsByCourse } =
+    getInstructorEnrollmentCounts(currentUserId);
 
   const coursesWithStats = instructorCourses.map((course) => {
     const lessonCount = getLessonCountForCourse(course.id);
-    const enrollmentCount = getEnrollmentCountForCourse(course.id);
 
     return {
       id: course.id,
@@ -50,13 +51,13 @@ export async function loader({ request }: Route.LoaderArgs) {
       status: course.status,
       coverImageUrl: course.coverImageUrl,
       lessonCount,
-      enrollmentCount,
+      enrollmentCount: countsByCourse.get(course.id) ?? 0,
       createdAt: course.createdAt,
       updatedAt: course.updatedAt,
     };
   });
 
-  return { courses: coursesWithStats };
+  return { overview: { enrollmentCount }, courses: coursesWithStats };
 }
 
 function statusBadge(status: string) {
@@ -94,6 +95,12 @@ export function HydrateFallback() {
         </div>
         <Skeleton className="h-10 w-32" />
       </div>
+      <Card className="mb-8">
+        <CardContent>
+          <Skeleton className="h-5 w-20" />
+          <Skeleton className="mt-2 h-8 w-32" />
+        </CardContent>
+      </Card>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
           <Card key={i} className="flex flex-col">
@@ -121,7 +128,7 @@ export function HydrateFallback() {
 export default function InstructorDashboard({
   loaderData,
 }: Route.ComponentProps) {
-  const { courses } = loaderData;
+  const { overview, courses } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -148,6 +155,18 @@ export default function InstructorDashboard({
           </Button>
         </Link>
       </div>
+
+      <Card className="mb-8">
+        <CardContent>
+          <h2 className="text-sm font-medium text-muted-foreground">All time</h2>
+          <p className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold">{overview.enrollmentCount}</span>
+            <span className="text-sm text-muted-foreground">
+              {overview.enrollmentCount === 1 ? "enrolled student" : "enrolled students"}
+            </span>
+          </p>
+        </CardContent>
+      </Card>
 
       {courses.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -206,13 +225,19 @@ export default function InstructorDashboard({
                   </div>
                 </div>
               </CardContent>
-              <CardFooter>
-                <Link to={`/instructor/${course.id}`} className="w-full">
-                  <Button className="w-full" variant="outline">
-                    <BookOpen className="mr-2 size-4" />
+              <CardFooter className="flex-wrap gap-2">
+                <Button asChild className="flex-1" variant="outline">
+                  <Link to={`/instructor/${course.id}`}>
+                    <BookOpen className="size-4" />
                     Edit Course
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
+                <Button asChild className="flex-1" variant="outline">
+                  <Link to={`/instructor/${course.id}/students`}>
+                    <Users className="size-4" />
+                    View students
+                  </Link>
+                </Button>
               </CardFooter>
             </Card>
           ))}

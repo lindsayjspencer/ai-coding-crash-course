@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, countDistinct } from "drizzle-orm";
 import { db } from "~/db";
 import {
   enrollments,
@@ -41,6 +41,39 @@ export function getEnrollmentCountForCourse(courseId: number) {
     .get();
 
   return result?.count ?? 0;
+}
+
+export function getInstructorEnrollmentCounts(instructorId: number) {
+  const ownedEnrollments = db
+    .select({ courseId: enrollments.courseId, userId: enrollments.userId })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .where(eq(courses.instructorId, instructorId))
+    .as("owned_enrollments");
+
+  const total = db
+    .select({ enrollmentCount: countDistinct(ownedEnrollments.userId) })
+    .from(ownedEnrollments)
+    .get();
+
+  const courseCounts = db
+    .select({
+      courseId: ownedEnrollments.courseId,
+      enrollmentCount: countDistinct(ownedEnrollments.userId),
+    })
+    .from(ownedEnrollments)
+    .groupBy(ownedEnrollments.courseId)
+    .all();
+
+  return {
+    enrollmentCount: total?.enrollmentCount ?? 0,
+    countsByCourse: new Map(
+      courseCounts.map(({ courseId, enrollmentCount }) => [
+        courseId,
+        enrollmentCount,
+      ]),
+    ),
+  };
 }
 
 export function findEnrollment(userId: number, courseId: number) {
