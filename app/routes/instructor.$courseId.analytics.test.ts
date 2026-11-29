@@ -8,6 +8,8 @@ import {
   lessonProgress,
   lessons,
   modules,
+  quizAttempts,
+  quizzes,
   UserRole,
   users,
 } from "~/db/schema";
@@ -280,5 +282,234 @@ it("returns an empty lesson list and zero learners for a course with no activity
     cohort: "all",
     learnerCount: 0,
     lessons: [],
+    quizzes: [],
+  });
+});
+
+it("uses timestamp and ID to count first passes and counts successful retries", async () => {
+  const [retrying, passing, unenrolled] = testDb
+    .insert(users)
+    .values([
+      {
+        name: "Retrying learner",
+        email: "retrying@example.com",
+        role: UserRole.Student,
+      },
+      {
+        name: "Passing learner",
+        email: "passing@example.com",
+        role: UserRole.Student,
+      },
+      {
+        name: "Unenrolled learner",
+        email: "unenrolled@example.com",
+        role: UserRole.Student,
+      },
+    ])
+    .returning()
+    .all();
+  const module = testDb
+    .insert(modules)
+    .values({ courseId: base.course.id, title: "Practice", position: 1 })
+    .returning()
+    .get();
+  const [laterLesson, firstLesson] = testDb
+    .insert(lessons)
+    .values([
+      { moduleId: module.id, title: "Later lesson", position: 2 },
+      { moduleId: module.id, title: "First lesson", position: 1 },
+    ])
+    .returning()
+    .all();
+  const [unattempted, attempted] = testDb
+    .insert(quizzes)
+    .values([
+      {
+        lessonId: laterLesson.id,
+        title: "Unattempted quiz",
+        passingScore: 0.8,
+      },
+      { lessonId: firstLesson.id, title: "Practice quiz", passingScore: 0.8 },
+    ])
+    .returning()
+    .all();
+  const enrolledAt = "2026-01-01T12:00:00.000Z";
+  testDb
+    .insert(enrollments)
+    .values([
+      { courseId: base.course.id, userId: retrying.id, enrolledAt },
+      { courseId: base.course.id, userId: retrying.id, enrolledAt },
+      { courseId: base.course.id, userId: passing.id, enrolledAt },
+    ])
+    .run();
+  const firstAttempt = "2026-01-02T12:00:00.000Z";
+  const laterAttempt = "2026-01-03T12:00:00.000Z";
+  testDb
+    .insert(quizAttempts)
+    .values([
+      {
+        quizId: attempted.id,
+        userId: retrying.id,
+        attemptedAt: laterAttempt,
+        passed: true,
+        score: 1,
+      },
+      {
+        quizId: attempted.id,
+        userId: retrying.id,
+        attemptedAt: firstAttempt,
+        passed: false,
+        score: 1,
+      },
+      {
+        quizId: attempted.id,
+        userId: retrying.id,
+        attemptedAt: firstAttempt,
+        passed: true,
+        score: 1,
+      },
+      {
+        quizId: attempted.id,
+        userId: passing.id,
+        attemptedAt: firstAttempt,
+        passed: true,
+        score: 0.5,
+      },
+      {
+        quizId: attempted.id,
+        userId: unenrolled.id,
+        attemptedAt: firstAttempt,
+        passed: true,
+        score: 1,
+      },
+    ])
+    .run();
+
+  await expect(loadAnalytics(base.instructor.id)).resolves.toMatchObject({
+    quizzes: [
+      {
+        id: attempted.id,
+        lessonTitle: "First lesson",
+        attemptedCount: 2,
+        firstPassCount: 1,
+        eventualPassCount: 2,
+      },
+      {
+        id: unattempted.id,
+        lessonTitle: "Later lesson",
+        attemptedCount: 0,
+        firstPassCount: 0,
+        eventualPassCount: 0,
+      },
+    ],
+  });
+});
+
+it("uses the selected enrollment to exclude earlier attempts and show a measured zero", async () => {
+  vi.setSystemTime(new Date("2026-04-01T12:00:00.000Z"));
+  const [older, reenrolled] = testDb
+    .insert(users)
+    .values([
+      {
+        name: "Older learner",
+        email: "older@example.com",
+        role: UserRole.Student,
+      },
+      {
+        name: "Reenrolled learner",
+        email: "reenrolled@example.com",
+        role: UserRole.Student,
+      },
+    ])
+    .returning()
+    .all();
+  const mod = testDb
+    .insert(modules)
+    .values({ courseId: base.course.id, title: "Practice", position: 1 })
+    .returning()
+    .get();
+  const lesson = testDb
+    .insert(lessons)
+    .values({ moduleId: mod.id, title: "Practice", position: 1 })
+    .returning()
+    .get();
+  const quiz = testDb
+    .insert(quizzes)
+    .values({ lessonId: lesson.id, title: "Practice quiz", passingScore: 0.8 })
+    .returning()
+    .get();
+
+  const courseId = base.course.id;
+  const cohortBoundary = "2026-01-01T12:00:00.000Z";
+  const beforeCohort = "2026-01-01T11:59:59.999Z";
+  testDb
+    .insert(enrollments)
+    .values([
+      { courseId, userId: base.user.id, enrolledAt: cohortBoundary },
+      { courseId, userId: older.id, enrolledAt: beforeCohort },
+      { courseId, userId: reenrolled.id, enrolledAt: beforeCohort },
+      {
+        courseId,
+        userId: reenrolled.id,
+        enrolledAt: "2026-01-02T12:00:00.000Z",
+      },
+    ])
+    .run();
+  testDb
+    .insert(quizAttempts)
+    .values([
+      {
+        quizId: quiz.id,
+        userId: base.user.id,
+        attemptedAt: beforeCohort,
+        passed: true,
+        score: 1,
+      },
+      {
+        quizId: quiz.id,
+        userId: base.user.id,
+        attemptedAt: cohortBoundary,
+        passed: false,
+        score: 0.6,
+      },
+      {
+        quizId: quiz.id,
+        userId: older.id,
+        attemptedAt: cohortBoundary,
+        passed: true,
+        score: 1,
+      },
+      {
+        quizId: quiz.id,
+        userId: reenrolled.id,
+        attemptedAt: cohortBoundary,
+        passed: true,
+        score: 1,
+      },
+    ])
+    .run();
+
+  await expect(loadAnalytics(base.instructor.id)).resolves.toMatchObject({
+    quizzes: [
+      {
+        id: quiz.id,
+        attemptedCount: 3,
+        firstPassCount: 2,
+        eventualPassCount: 2,
+      },
+    ],
+  });
+  await expect(
+    loadAnalytics(base.instructor.id, String(courseId), "?cohort=last-90-days")
+  ).resolves.toMatchObject({
+    learnerCount: 2,
+    quizzes: [
+      {
+        id: quiz.id,
+        attemptedCount: 1,
+        firstPassCount: 0,
+        eventualPassCount: 0,
+      },
+    ],
   });
 });
