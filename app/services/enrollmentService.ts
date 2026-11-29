@@ -53,11 +53,19 @@ function calculateCompletionRate(
 }
 
 export function getInstructorEnrollmentStats(instructorId: number) {
+  const now = new Date().toISOString();
+  const startedAt = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.enrolledAt})`;
+  const deadline = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.enrolledAt}, '+30 days')`;
+  const completedAt = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.completedAt})`;
+
   const ownedEnrollments = db
     .select({
       courseId: enrollments.courseId,
       userId: enrollments.userId,
       completedAt: enrollments.completedAt,
+      startTime: startedAt.as("start_time"),
+      deadline: deadline.as("deadline"),
+      completionTime: completedAt.as("completion_time"),
     })
     .from(enrollments)
     .innerJoin(courses, eq(enrollments.courseId, courses.id))
@@ -77,6 +85,16 @@ export function getInstructorEnrollmentStats(instructorId: number) {
         case when ${ownedEnrollments.completedAt} is not null
           then ${ownedEnrollments.userId} end
       `),
+      eligibleWithin30Days: countDistinct(sql`
+        case when ${ownedEnrollments.deadline} <= ${now}
+          then ${ownedEnrollments.userId} end
+      `),
+      completedWithin30Days: countDistinct(sql`
+        case when ${ownedEnrollments.deadline} <= ${now}
+          and ${ownedEnrollments.completionTime}
+            between ${ownedEnrollments.startTime} and ${ownedEnrollments.deadline}
+          then ${ownedEnrollments.userId} end
+      `),
     })
     .from(ownedEnrollments)
     .groupBy(ownedEnrollments.courseId)
@@ -86,14 +104,28 @@ export function getInstructorEnrollmentStats(instructorId: number) {
   let totalCompleted = 0;
   const statsByCourse = new Map<
     number,
-    { enrollmentCount: number; completionRate: number | null }
+    {
+      enrollmentCount: number;
+      completionRate: number | null;
+      completionWithin30Days: { completedCount: number; eligibleCount: number };
+    }
   >();
-  for (const { courseId, enrollmentCount, completedCount } of courseCounts) {
+  for (const {
+    courseId,
+    enrollmentCount,
+    completedCount,
+    eligibleWithin30Days,
+    completedWithin30Days,
+  } of courseCounts) {
     totalEnrollments += enrollmentCount;
     totalCompleted += completedCount;
     statsByCourse.set(courseId, {
       enrollmentCount,
       completionRate: calculateCompletionRate(completedCount, enrollmentCount),
+      completionWithin30Days: {
+        completedCount: completedWithin30Days,
+        eligibleCount: eligibleWithin30Days,
+      },
     });
   }
 
