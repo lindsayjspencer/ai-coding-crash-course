@@ -1,6 +1,26 @@
-import { eq, and, sql, gt, lt, gte, lte } from "drizzle-orm";
+import {
+  eq,
+  and,
+  sql,
+  gt,
+  lt,
+  gte,
+  lte,
+  exists,
+  notExists,
+  not,
+  isNull,
+  inArray,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "~/db";
-import { lessons } from "~/db/schema";
+import {
+  enrollments,
+  lessonProgress,
+  lessons,
+  LessonProgressStatus,
+  modules,
+} from "~/db/schema";
 
 // ─── Lesson Service ───
 // Handles lesson CRUD and reordering within modules.
@@ -104,7 +124,73 @@ export function updateLessonContent(id: number, content: string) {
 }
 
 export function deleteLesson(id: number) {
-  return db.delete(lessons).where(eq(lessons.id, id)).returning().get();
+  return db.transaction(
+    () => {
+      const lesson = db
+        .select({ courseId: modules.courseId })
+        .from(lessons)
+        .innerJoin(modules, eq(lessons.moduleId, modules.id))
+        .where(eq(lessons.id, id))
+        .get();
+      if (!lesson) return undefined;
+
+      const [deleted] = deleteLessonsFromCourse(
+        lesson.courseId,
+        eq(lessons.id, id)
+      );
+      return deleted;
+    },
+    { behavior: "immediate" }
+  );
+}
+
+// Call inside the transaction that owns the removal. Check progress before deleting it.
+export function deleteLessonsFromCourse(courseId: number, removed: SQL) {
+  const courseLessons = (filter: SQL) =>
+    db
+      .select({ id: lessons.id })
+      .from(lessons)
+      .innerJoin(modules, eq(lessons.moduleId, modules.id))
+      .where(and(eq(modules.courseId, courseId), filter));
+  const unfinishedLessons = (filter: SQL) =>
+    db
+      .select({ id: lessons.id })
+      .from(lessons)
+      .innerJoin(modules, eq(lessons.moduleId, modules.id))
+      .leftJoin(
+        lessonProgress,
+        and(
+          eq(lessonProgress.lessonId, lessons.id),
+          eq(lessonProgress.userId, enrollments.userId),
+          eq(lessonProgress.status, LessonProgressStatus.Completed)
+        )
+      )
+      .where(
+        and(eq(modules.courseId, courseId), isNull(lessonProgress.id), filter)
+      );
+
+  db.update(enrollments)
+    .set({ completedAt: new Date().toISOString() })
+    .where(
+      and(
+        eq(enrollments.courseId, courseId),
+        isNull(enrollments.completedAt),
+        exists(courseLessons(not(removed))),
+        exists(unfinishedLessons(removed)),
+        notExists(unfinishedLessons(not(removed)))
+      )
+    )
+    .run();
+
+  const removedLessons = courseLessons(removed);
+  db.delete(lessonProgress)
+    .where(inArray(lessonProgress.lessonId, removedLessons))
+    .run();
+  return db
+    .delete(lessons)
+    .where(inArray(lessons.id, removedLessons))
+    .returning()
+    .all();
 }
 
 // ─── Reordering ───

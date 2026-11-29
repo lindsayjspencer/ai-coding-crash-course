@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { sql } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 
@@ -25,6 +26,16 @@ import {
   reorderModules,
 } from "./moduleService";
 import { createLesson } from "./lessonService";
+import {
+  enrollUser,
+  findEnrollment,
+  markEnrollmentComplete,
+} from "./enrollmentService";
+import {
+  getLessonProgress,
+  markLessonComplete,
+  markLessonInProgress,
+} from "./progressService";
 
 describe("moduleService", () => {
   beforeEach(() => {
@@ -121,6 +132,96 @@ describe("moduleService", () => {
   });
 
   describe("deleteModule", () => {
+    it.each([
+      ["awards completion", null],
+      ["preserves the original completion", "2026-01-02T00:00:00.000Z"],
+    ])(
+      "%s when a removed module contains finished and unfinished lessons",
+      (_description, completedAt) => {
+        const courseId = base.course.id;
+        const removed = createModule(courseId, "Removed", 1);
+        const kept = createModule(courseId, "Kept", 2);
+        const finished = createLesson(
+          removed.id,
+          "Finished",
+          null,
+          null,
+          1,
+          null
+        );
+        createLesson(removed.id, "Unfinished", null, null, 2, null);
+        const remaining = createLesson(
+          kept.id,
+          "Remaining",
+          null,
+          null,
+          1,
+          null
+        );
+        enrollUser(base.user.id, courseId, false, false);
+        markLessonComplete(base.user.id, finished.id);
+        markLessonComplete(base.user.id, remaining.id);
+        if (completedAt)
+          markEnrollmentComplete(base.user.id, courseId, completedAt);
+        const otherStudent = testDb
+          .insert(schema.users)
+          .values({
+            name: "Other student",
+            email: "other@example.com",
+            role: schema.UserRole.Student,
+          })
+          .returning()
+          .get();
+        enrollUser(otherStudent.id, courseId, false, false);
+        markLessonInProgress(otherStudent.id, remaining.id);
+
+        expect(deleteModule(removed.id)).toEqual(removed);
+
+        expect(findEnrollment(base.user.id, courseId)?.completedAt).toEqual(
+          completedAt ?? expect.any(String)
+        );
+        expect(findEnrollment(otherStudent.id, courseId)?.completedAt).toBeNull();
+      }
+    );
+
+    it("leaves the enrollment incomplete when removing the last module with lessons", () => {
+      const courseId = base.course.id;
+      const removed = createModule(courseId, "Removed", 1);
+      createLesson(removed.id, "Final lesson", null, null, 1, null);
+      createModule(courseId, "Empty", 2);
+      enrollUser(base.user.id, courseId, false, false);
+
+      deleteModule(removed.id);
+
+      expect(findEnrollment(base.user.id, courseId)?.completedAt).toBeNull();
+    });
+
+    it("rolls back completion, lesson progress, and lesson deletion when module deletion fails", () => {
+      const courseId = base.course.id;
+      const removed = createModule(courseId, "Removed", 1);
+      const kept = createModule(courseId, "Kept", 2);
+      const unfinished = createLesson(
+        removed.id,
+        "Unfinished",
+        null,
+        null,
+        1,
+        null
+      );
+      const remaining = createLesson(kept.id, "Remaining", null, null, 1, null);
+      enrollUser(base.user.id, courseId, false, false);
+      markLessonComplete(base.user.id, remaining.id);
+      const progress = markLessonInProgress(base.user.id, unfinished.id);
+      testDb.run(sql`CREATE TRIGGER prevent_module_deletion BEFORE DELETE ON modules
+        BEGIN SELECT RAISE(ABORT, 'module deletion blocked'); END`);
+
+      expect(() => deleteModule(removed.id)).toThrow("module deletion blocked");
+
+      expect(getModuleWithLessons(removed.id)?.lessons).toEqual([unfinished]);
+      expect(getLessonProgress(base.user.id, unfinished.id)).toEqual(progress);
+      expect(findEnrollment(base.user.id, courseId)?.completedAt).toBeNull();
+    });
+
     it("deletes a module and its lessons", () => {
       const mod = createModule(base.course.id, "To Delete", 1);
       createLesson(mod.id, "Lesson 1", null, null, 1, null);

@@ -1,6 +1,7 @@
 import { eq, and, sql, gt, lt, gte, lte, ne } from "drizzle-orm";
 import { db } from "~/db";
 import { modules, lessons } from "~/db/schema";
+import { deleteLessonsFromCourse } from "./lessonService";
 
 // ─── Module Service ───
 // Handles module CRUD and reordering within courses.
@@ -63,9 +64,16 @@ export function updateModuleTitle(id: number, title: string) {
 }
 
 export function deleteModule(id: number) {
-  // Delete all lessons in this module first
-  db.delete(lessons).where(eq(lessons.moduleId, id)).run();
-  return db.delete(modules).where(eq(modules.id, id)).returning().get();
+  return db.transaction(
+    () => {
+      const mod = getModuleById(id);
+      if (!mod) return undefined;
+
+      deleteLessonsFromCourse(mod.courseId, eq(lessons.moduleId, id));
+      return db.delete(modules).where(eq(modules.id, id)).returning().get();
+    },
+    { behavior: "immediate" }
+  );
 }
 
 export function getModuleCount(courseId: number) {

@@ -26,6 +26,14 @@ import {
   reorderLessons,
 } from "./lessonService";
 import { createModule } from "./moduleService";
+import {
+  enrollUser,
+  findEnrollment,
+  getCourseEnrolledStudents,
+  getInstructorEnrollmentStats,
+  markEnrollmentComplete,
+} from "./enrollmentService";
+import { markLessonComplete, markLessonInProgress } from "./progressService";
 
 let moduleId: number;
 
@@ -179,6 +187,89 @@ describe("lessonService", () => {
   });
 
   describe("deleteLesson", () => {
+    it("awards completion in the roster and dashboard after removing an unfinished lesson", () => {
+      const remaining = createLesson(moduleId, "Finished", null, null, 1, null);
+      const removed = createLesson(moduleId, "Unfinished", null, null, 2, null);
+      enrollUser(base.user.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, remaining.id);
+      markLessonInProgress(base.user.id, removed.id);
+
+      deleteLesson(removed.id);
+
+      expect(getCourseEnrolledStudents(base.course.id)).toMatchObject([
+        { userId: base.user.id, completedAt: expect.any(String) },
+      ]);
+      const stats = getInstructorEnrollmentStats(base.instructor.id);
+      expect(stats.completionRate).toBe(100);
+      expect(stats.statsByCourse.get(base.course.id)?.completionRate).toBe(100);
+    });
+
+    it("leaves the enrollment incomplete if any remaining lesson is unfinished", () => {
+      const finished = createLesson(moduleId, "Finished", null, null, 1, null);
+      const unfinished = createLesson(
+        moduleId,
+        "Unfinished",
+        null,
+        null,
+        2,
+        null
+      );
+      const removed = createLesson(moduleId, "Removed", null, null, 3, null);
+      enrollUser(base.user.id, base.course.id, false, false);
+      markLessonComplete(base.user.id, finished.id);
+      markLessonInProgress(base.user.id, unfinished.id);
+
+      deleteLesson(removed.id);
+
+      expect(
+        findEnrollment(base.user.id, base.course.id)?.completedAt
+      ).toBeNull();
+    });
+
+    it("leaves a previously unrecorded completion alone when the removed lesson was finished", () => {
+      const remaining = createLesson(
+        moduleId,
+        "Remaining",
+        null,
+        null,
+        1,
+        null
+      );
+      const removed = createLesson(moduleId, "Removed", null, null, 2, null);
+      markLessonComplete(base.user.id, remaining.id);
+      markLessonComplete(base.user.id, removed.id);
+      enrollUser(base.user.id, base.course.id, false, false);
+
+      deleteLesson(removed.id);
+
+      expect(
+        findEnrollment(base.user.id, base.course.id)?.completedAt
+      ).toBeNull();
+    });
+
+    it.each([null, "2026-01-02T00:00:00.000Z"])(
+      "preserves the enrollment timestamp %s when the final lesson is removed",
+      (completedAt) => {
+        const lesson = createLesson(
+          moduleId,
+          "Final lesson",
+          null,
+          null,
+          1,
+          null
+        );
+        enrollUser(base.user.id, base.course.id, false, false);
+        if (completedAt)
+          markEnrollmentComplete(base.user.id, base.course.id, completedAt);
+
+        deleteLesson(lesson.id);
+
+        expect(findEnrollment(base.user.id, base.course.id)?.completedAt).toBe(
+          completedAt
+        );
+      }
+    );
+
     it("deletes a lesson", () => {
       const lesson = createLesson(moduleId, "Delete Me", null, null, 1, null);
 
