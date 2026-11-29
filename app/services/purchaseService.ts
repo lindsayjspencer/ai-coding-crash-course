@@ -1,6 +1,6 @@
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { db } from "~/db";
-import { purchases } from "~/db/schema";
+import { courses, purchases } from "~/db/schema";
 import { getOrCreateTeamForUser } from "./teamService";
 import { generateCoupons } from "./couponService";
 
@@ -39,6 +39,26 @@ export function getPurchasesByCourse(courseId: number) {
     .from(purchases)
     .where(eq(purchases.courseId, courseId))
     .all();
+}
+
+export function getInstructorCourseSales(instructorId: number) {
+  const courseSales = db
+    .select({
+      courseId: purchases.courseId,
+      salesCents: sql<number>`sum(${purchases.amountPaid})`,
+    })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(eq(courses.instructorId, instructorId))
+    .groupBy(purchases.courseId)
+    .all();
+
+  return {
+    salesCents: courseSales.reduce((total, course) => total + course.salesCents, 0),
+    salesByCourse: new Map(
+      courseSales.map(({ courseId, salesCents }) => [courseId, salesCents])
+    ),
+  };
 }
 
 // ─── Team Purchase ───

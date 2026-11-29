@@ -4,6 +4,7 @@ import {
   CourseStatus,
   courses,
   enrollments,
+  purchases,
   UserRole,
   users,
 } from "~/db/schema";
@@ -20,6 +21,8 @@ vi.mock("~/db", () => ({
 }));
 
 import { loader } from "./instructor";
+import { redeemCoupon } from "~/services/couponService";
+import { createTeamPurchase } from "~/services/purchaseService";
 
 async function loadMyCourses(userId?: number) {
   const url = new URL("http://localhost/instructor");
@@ -122,14 +125,73 @@ it("counts distinct students across owned courses and within each card, includin
   });
 });
 
-it("returns zero students for an instructor's course with no enrollments", async () => {
+it("reports recorded sales for the instructor's courses, including archived courses", async () => {
+  const otherInstructor = testDb
+    .insert(users)
+    .values({
+      name: "Other Instructor",
+      email: "other@example.com",
+      role: UserRole.Instructor,
+    })
+    .returning()
+    .get();
+  const [archivedCourse, otherCourse] = testDb
+    .insert(courses)
+    .values([
+      {
+        title: "Archived Course",
+        slug: "archived-course",
+        description: "An archived course",
+        salesCopy: "Archived course sales copy",
+        instructorId: base.instructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Archived,
+        price: 10_000,
+      },
+      {
+        title: "Other Course",
+        slug: "other-course",
+        description: "Another instructor's course",
+        salesCopy: "Other course sales copy",
+        instructorId: otherInstructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Published,
+      },
+    ])
+    .returning()
+    .all();
+
+  // Two discounted purchases of the same amount, with no enrollments.
+  testDb
+    .insert(purchases)
+    .values([
+      { courseId: archivedCourse.id, userId: base.user.id, amountPaid: 2_500, country: "IN" },
+      { courseId: archivedCourse.id, userId: otherInstructor.id, amountPaid: 2_500, country: "IN" },
+      { courseId: otherCourse.id, userId: base.user.id, amountPaid: 9_999 },
+    ])
+    .run();
+  const { coupons } = createTeamPurchase(base.user.id, base.course.id, 12_345, null, 3);
+  expect(redeemCoupon(coupons[0].code, base.user.id, "US").ok).toBe(true);
+
+  const dashboard = await loadMyCourses(base.instructor.id);
+  expect(dashboard).toMatchObject({ overview: { salesCents: 17_345 } });
+  expect(dashboard.courses.map(({ id, salesCents }) => [id, salesCents])).toEqual(
+    expect.arrayContaining([
+      [base.course.id, 12_345],
+      [archivedCourse.id, 5_000],
+    ])
+  );
+  expect(dashboard.courses).toHaveLength(2);
+});
+
+it("returns zero students and sales for a course with no enrollments or purchases", async () => {
   await expect(loadMyCourses(base.instructor.id)).resolves.toMatchObject({
-    overview: { enrollmentCount: 0 },
-    courses: [{ id: base.course.id, enrollmentCount: 0 }],
+    overview: { enrollmentCount: 0, salesCents: 0 },
+    courses: [{ id: base.course.id, enrollmentCount: 0, salesCents: 0 }],
   });
 });
 
-it("returns zero students for an instructor with no courses", async () => {
+it("returns zero students and sales for an instructor with no courses", async () => {
   const instructor = testDb
     .insert(users)
     .values({
@@ -141,7 +203,7 @@ it("returns zero students for an instructor with no courses", async () => {
     .get();
 
   await expect(loadMyCourses(instructor.id)).resolves.toEqual({
-    overview: { enrollmentCount: 0 },
+    overview: { enrollmentCount: 0, salesCents: 0 },
     courses: [],
   });
 });

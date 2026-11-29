@@ -11,6 +11,10 @@ export function cn(...inputs: ClassValue[]) {
  */
 export function formatPrice(cents: number | null | undefined): string {
   if (!cents) return "Free";
+  return formatDollars(cents);
+}
+
+export function formatDollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 

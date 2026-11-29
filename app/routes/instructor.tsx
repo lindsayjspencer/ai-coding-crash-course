@@ -2,7 +2,9 @@ import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
 import { getInstructorEnrollmentCounts } from "~/services/enrollmentService";
+import { getInstructorCourseSales } from "~/services/purchaseService";
 import { getCurrentUserId } from "~/lib/session";
+import { formatDollars } from "~/lib/utils";
 import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
@@ -39,6 +41,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const instructorCourses = getCoursesByInstructor(currentUserId);
   const { enrollmentCount, countsByCourse } =
     getInstructorEnrollmentCounts(currentUserId);
+  const { salesCents, salesByCourse } = getInstructorCourseSales(currentUserId);
 
   const coursesWithStats = instructorCourses.map((course) => {
     const lessonCount = getLessonCountForCourse(course.id);
@@ -52,12 +55,13 @@ export async function loader({ request }: Route.LoaderArgs) {
       coverImageUrl: course.coverImageUrl,
       lessonCount,
       enrollmentCount: countsByCourse.get(course.id) ?? 0,
+      salesCents: salesByCourse.get(course.id) ?? 0,
       createdAt: course.createdAt,
       updatedAt: course.updatedAt,
     };
   });
 
-  return { overview: { enrollmentCount }, courses: coursesWithStats };
+  return { overview: { enrollmentCount, salesCents }, courses: coursesWithStats };
 }
 
 function statusBadge(status: string) {
@@ -98,7 +102,10 @@ export function HydrateFallback() {
       <Card className="mb-8">
         <CardContent>
           <Skeleton className="h-5 w-20" />
-          <Skeleton className="mt-2 h-8 w-32" />
+          <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2">
+            <Skeleton className="h-8 w-32" />
+            <Skeleton className="h-8 w-32" />
+          </div>
         </CardContent>
       </Card>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -114,6 +121,7 @@ export function HydrateFallback() {
                 <Skeleton className="h-4 w-20" />
                 <Skeleton className="h-4 w-20" />
               </div>
+              <Skeleton className="mt-2 h-4 w-32" />
             </CardContent>
             <CardFooter>
               <Skeleton className="h-10 w-full" />
@@ -145,7 +153,7 @@ export default function InstructorDashboard({
         <div>
           <h1 className="text-3xl font-bold">My Courses</h1>
           <p className="mt-1 text-muted-foreground">
-            Manage your courses and track enrollments
+            Manage your courses and track enrollments and sales
           </p>
         </div>
         <Link to="/instructor/new">
@@ -159,12 +167,18 @@ export default function InstructorDashboard({
       <Card className="mb-8">
         <CardContent>
           <h2 className="text-sm font-medium text-muted-foreground">All time</h2>
-          <p className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-semibold">{overview.enrollmentCount}</span>
-            <span className="text-sm text-muted-foreground">
-              {overview.enrollmentCount === 1 ? "enrolled student" : "enrolled students"}
-            </span>
-          </p>
+          <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2">
+            <p className="flex items-baseline gap-2">
+              <span className="text-2xl font-semibold">{overview.enrollmentCount}</span>
+              <span className="text-sm text-muted-foreground">
+                {overview.enrollmentCount === 1 ? "enrolled student" : "enrolled students"}
+              </span>
+            </p>
+            <p className="flex items-baseline gap-2">
+              <span className="text-2xl font-semibold">{formatDollars(overview.salesCents)}</span>
+              <span className="text-sm text-muted-foreground">Course sales</span>
+            </p>
+          </div>
         </CardContent>
       </Card>
 
@@ -224,6 +238,9 @@ export default function InstructorDashboard({
                     </span>
                   </div>
                 </div>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Course sales <span className="font-medium text-foreground">{formatDollars(course.salesCents)}</span>
+                </p>
               </CardContent>
               <CardFooter className="flex-wrap gap-2">
                 <Button asChild className="flex-1" variant="outline">
