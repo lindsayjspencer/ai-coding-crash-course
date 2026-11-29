@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import path from "path";
 import { fileURLToPath } from "url";
+import { calculatePppPrice } from "../app/lib/ppp";
 import * as schema from "../app/db/schema";
 import {
   UserRole,
@@ -22,13 +23,16 @@ sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 
 const db = drizzle(sqlite, { schema });
+const seedDate = new Date();
 
 // ─── Helpers ───
 
-function daysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString();
+function addDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * 86_400_000);
+}
+
+function daysAgo(days: number): string {
+  return addDays(seedDate, -days).toISOString();
 }
 
 function slugify(title: string): string {
@@ -73,7 +77,7 @@ async function seed() {
   console.log("Tables created.");
 
   // ─── Users ───
-  // 1 admin, 2 instructors, 5 students
+  // Insert the nine familiar DevUI personas before the synthetic learners.
 
   const [admin] = db
     .insert(schema.users)
@@ -95,7 +99,7 @@ async function seed() {
       role: UserRole.Instructor,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=sarah",
       bio: "Senior TypeScript engineer with 10 years of experience building large-scale web applications. Previously at Stripe and Vercel. Passionate about type safety and developer tooling.",
-      createdAt: daysAgo(100),
+      createdAt: daysAgo(400),
     })
     .returning()
     .all();
@@ -168,7 +172,7 @@ async function seed() {
     .all();
 
   console.log(
-    `Created ${1 + 2 + students.length + 1} users (1 admin, 2 instructors, ${students.length + 1} students).`
+    `Created ${1 + 2 + students.length + 1} demo personas (1 admin, 2 instructors, ${students.length + 1} students).`
   );
 
   // ─── Categories ───
@@ -1674,26 +1678,25 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Helper to record a quiz attempt with answers
   function recordQuizAttempt(
     userId: number,
-    quizId: number,
+    quiz: Pick<typeof schema.quizzes.$inferSelect, "id" | "passingScore">,
     optionIds: { questionId: number; optionId: number; correct: boolean }[],
     selectedCorrectIndices: number[], // which questions (0-based) the student got right
-    attemptDaysAgo: number
+    attemptedAt: string
   ) {
     const totalQuestions = new Set(optionIds.map((o) => o.questionId)).size;
     const correctCount = selectedCorrectIndices.length;
     const score = correctCount / totalQuestions;
 
-    // Determine passing based on quiz passingScore (we'll just use 0.7 as default)
-    const passed = score >= 0.7;
+    const passed = score >= quiz.passingScore;
 
     const [attempt] = db
       .insert(schema.quizAttempts)
       .values({
         userId,
-        quizId,
+        quizId: quiz.id,
         score,
         passed,
-        attemptedAt: daysAgo(attemptDaysAgo),
+        attemptedAt,
       })
       .returning()
       .all();
@@ -1724,31 +1727,31 @@ You've completed the Building REST APIs course. You now have the skills to build
   }
 
   // Emma — passed quiz 1 (3/3 correct)
-  recordQuizAttempt(students[0].id, quiz1.id, quiz1OptionIds, [0, 1, 2], 35);
+  recordQuizAttempt(students[0].id, quiz1, quiz1OptionIds, [0, 1, 2], daysAgo(48));
 
   // Emma — passed quiz 2 (2/2 correct)
-  recordQuizAttempt(students[0].id, quiz2.id, quiz2OptionIds, [0, 1], 30);
+  recordQuizAttempt(students[0].id, quiz2, quiz2OptionIds, [0, 1], daysAgo(43));
 
-  // Emma — passed quiz 3 (2/3 correct, just barely at 67% with 70% passing = fail, then retake)
-  recordQuizAttempt(students[0].id, quiz3.id, quiz3OptionIds, [0, 2], 28);
+  // Emma — failed quiz 3 with 2/3 correct before passing on the next day.
+  recordQuizAttempt(students[0].id, quiz3, quiz3OptionIds, [0, 2], daysAgo(39));
   // Retake — all correct
-  recordQuizAttempt(students[0].id, quiz3.id, quiz3OptionIds, [0, 1, 2], 27);
+  recordQuizAttempt(students[0].id, quiz3, quiz3OptionIds, [0, 1, 2], daysAgo(38));
 
   // James — passed quiz 1 (3/3 correct)
-  recordQuizAttempt(students[1].id, quiz1.id, quiz1OptionIds, [0, 1, 2], 40);
+  recordQuizAttempt(students[1].id, quiz1, quiz1OptionIds, [0, 1, 2], daysAgo(43));
 
   // James — passed quiz 2 (2/2 correct)
-  recordQuizAttempt(students[1].id, quiz2.id, quiz2OptionIds, [0, 1], 35);
+  recordQuizAttempt(students[1].id, quiz2, quiz2OptionIds, [0, 1], daysAgo(38));
 
   // Olivia — failed quiz 1 first attempt (1/3 correct), then passed on retry (3/3)
-  recordQuizAttempt(students[2].id, quiz1.id, quiz1OptionIds, [0], 25);
-  recordQuizAttempt(students[2].id, quiz1.id, quiz1OptionIds, [0, 1, 2], 24);
+  recordQuizAttempt(students[2].id, quiz1, quiz1OptionIds, [0], daysAgo(29));
+  recordQuizAttempt(students[2].id, quiz1, quiz1OptionIds, [0, 1, 2], daysAgo(28));
 
   // Olivia — passed quiz 3 (3/3 correct)
-  recordQuizAttempt(students[2].id, quiz3.id, quiz3OptionIds, [0, 1, 2], 20);
+  recordQuizAttempt(students[2].id, quiz3, quiz3OptionIds, [0, 1, 2], daysAgo(26));
 
   // Sophia — failed quiz 1 (1/3 correct, hasn't retaken yet)
-  recordQuizAttempt(students[4].id, quiz1.id, quiz1OptionIds, [1], 10);
+  recordQuizAttempt(students[4].id, quiz1, quiz1OptionIds, [1], daysAgo(10));
 
   console.log("Created quiz attempts and answers.");
 
@@ -1926,18 +1929,321 @@ You've completed the Building REST APIs course. You now have the skills to build
     `Created 1 team with Bossy McBossface as admin, 1 team purchase, and ${seededCoupons.length} coupons (2 redeemed, 3 available).`
   );
 
-  console.log("\n✓ Seed complete!");
-  console.log("  Users: 9 (1 admin, 2 instructors, 6 students)");
-  console.log("  Categories: 5");
-  console.log(
-    `  Courses: 2 (${course1LessonIds.length} + ${course2LessonIds.length} lessons)`
+  // ─── Instructor Analytics History ───
+
+  const demoLearners = db
+    .insert(schema.users)
+    .values(
+      Array.from({ length: 31 }, (_, index) => {
+        const number = String(index + 1).padStart(2, "0");
+        return {
+          name: `Demo Learner ${number}`,
+          email: `demo.learner.${number}@example.com`,
+          role: UserRole.Student,
+          createdAt: daysAgo(380 + (index % 18)),
+        };
+      })
+    )
+    .returning()
+    .all();
+
+  function createWorkshop(
+    courseDetails: Omit<
+      typeof schema.courses.$inferInsert,
+      "slug" | "categoryId"
+    >,
+    curriculum: { title: string; content: string }[]
+  ) {
+    const course = db
+      .insert(schema.courses)
+      .values({
+        ...courseDetails,
+        slug: slugify(courseDetails.title),
+        categoryId: catBySlug["programming"].id,
+      })
+      .returning()
+      .get();
+    const module = db
+      .insert(schema.modules)
+      .values({
+        courseId: course.id,
+        title: "Workshop",
+        position: 0,
+        createdAt: course.createdAt,
+      })
+      .returning()
+      .get();
+    const lessons = db
+      .insert(schema.lessons)
+      .values(
+        curriculum.map((lesson, position) => ({
+          ...lesson,
+          position,
+          moduleId: module.id,
+          createdAt: course.createdAt,
+        }))
+      )
+      .returning()
+      .all();
+    return { course, lessons };
+  }
+
+  function recordWorkshopEnrollment(
+    workshop: ReturnType<typeof createWorkshop>,
+    {
+      userId,
+      enrolledAt,
+      openedLessons,
+      completedLessons,
+      daysToFirstCompletion,
+      purchaseCountry,
+    }: {
+      userId: number;
+      enrolledAt: Date;
+      openedLessons: number;
+      completedLessons: number;
+      daysToFirstCompletion: number;
+      purchaseCountry?: "US" | "IN";
+    }
+  ) {
+    const { course, lessons } = workshop;
+    const completionDates = lessons
+      .slice(0, completedLessons)
+      .map((_, index) =>
+        addDays(enrolledAt, daysToFirstCompletion + index).toISOString()
+      );
+    if (purchaseCountry) {
+      db.insert(schema.purchases)
+        .values({
+          userId,
+          courseId: course.id,
+          amountPaid: calculatePppPrice(course.price, purchaseCountry),
+          country: purchaseCountry,
+          createdAt: enrolledAt.toISOString(),
+        })
+        .run();
+    }
+    db.insert(schema.enrollments)
+      .values({
+        userId,
+        courseId: course.id,
+        enrolledAt: enrolledAt.toISOString(),
+        completedAt:
+          completedLessons === lessons.length ? completionDates.at(-1) : null,
+      })
+      .run();
+    for (const [index, lesson] of lessons.slice(0, openedLessons).entries()) {
+      const completedAt = completionDates[index];
+      if (completedAt) {
+        markComplete(userId, lesson.id, completedAt);
+      } else {
+        markInProgress(userId, lesson.id);
+      }
+    }
+  }
+
+  const gitWorkshop = createWorkshop(
+    {
+      title: "Git Workflows Workshop",
+      description:
+        "Practice branching, reviewing changes, and resolving merge conflicts.",
+      salesCopy:
+        "A short workshop for teams that want to get more comfortable with Git.",
+      instructorId: instructor1.id,
+      status: CourseStatus.Archived,
+      price: 2900,
+      createdAt: daysAgo(375),
+      updatedAt: daysAgo(4),
+    },
+    [
+      {
+        title: "Start a feature branch",
+        content: "Create a branch and make a focused commit.",
+      },
+      {
+        title: "Review a change",
+        content: "Read a diff and leave actionable review feedback.",
+      },
+      {
+        title: "Resolve a merge conflict",
+        content: "Reconcile overlapping changes and verify the result.",
+      },
+    ]
   );
-  console.log("  Quizzes: 3");
-  console.log("  Enrollments: 7");
-  console.log("  Course ratings: 6");
-  console.log("  Lesson comments: 15 (4 questions awaiting an answer)");
-  console.log("  Purchases: 6 (5 individual + 1 team)");
-  console.log("  Teams: 1 (with 5 coupons)");
+
+  // These cohorts leave deliberate gaps in the older months and vary in size.
+  const workshopMonthsAgo = [
+    11, 11, 10, 10, 10, 9, 7, 7, 7, 7, 6, 6, 4, 4, 4, 3, 3, 3, 3, 1, 1, 1,
+  ];
+  for (const [index, monthsAgo] of workshopMonthsAgo.entries()) {
+    const enrolledAt = new Date(
+      Date.UTC(
+        seedDate.getUTCFullYear(),
+        seedDate.getUTCMonth() - monthsAgo,
+        8 + (index % 5),
+        12
+      )
+    );
+    recordWorkshopEnrollment(gitWorkshop, {
+      userId: demoLearners[index].id,
+      enrolledAt,
+      openedLessons: 3,
+      completedLessons: index % 7 === 6 ? 2 : 3,
+      daysToFirstCompletion: index === 3 ? 35 : 3 + (index % 5),
+      purchaseCountry: index % 5 === 0 ? "IN" : "US",
+    });
+  }
+
+  const currentWeek = new Date(seedDate);
+  currentWeek.setUTCHours(12, 0, 0, 0);
+  const daysSinceMonday = (currentWeek.getUTCDay() + 6) % 7;
+  const launchMonday = addDays(currentWeek, -daysSinceMonday - 6 * 7);
+  const debuggingWorkshop = createWorkshop(
+    {
+      title: "Debugging React Applications",
+      description:
+        "Use the browser and React DevTools to diagnose common UI bugs.",
+      salesCopy:
+        "Learn to reproduce a bug, trace its cause, and verify your fix.",
+      instructorId: instructor1.id,
+      status: CourseStatus.Published,
+      price: 4900,
+      createdAt: addDays(launchMonday, -28).toISOString(),
+      updatedAt: launchMonday.toISOString(),
+    },
+    [
+      {
+        title: "Reproduce the bug",
+        content: "Write down the smallest reliable sequence of steps.",
+      },
+      {
+        title: "Trace a stale state bug",
+        content:
+          "Compare the captured state with the value in the current render.",
+      },
+      {
+        title: "Verify the fix",
+        content:
+          "Repeat the original reproduction steps and check a nearby case.",
+      },
+    ]
+  );
+  const debuggingQuiz = db
+    .insert(schema.quizzes)
+    .values({
+      lessonId: debuggingWorkshop.lessons[0].id,
+      title: "Diagnose the Bug",
+      passingScore: 0.75,
+    })
+    .returning()
+    .get();
+  const debuggingQuestions = [
+    {
+      text: "An intermittent bug can be investigated by comparing runs with the same input.",
+      answer: true,
+    },
+    {
+      text: "You should change several variables at once to isolate a reproduction.",
+      answer: false,
+    },
+  ];
+  const debuggingOptions = debuggingQuestions.flatMap(
+    ({ text, answer }, position) => {
+      const question = db
+        .insert(schema.quizQuestions)
+        .values({
+          quizId: debuggingQuiz.id,
+          questionText: text,
+          questionType: QuestionType.TrueFalse,
+          position,
+        })
+        .returning()
+        .get();
+      return db
+        .insert(schema.quizOptions)
+        .values([
+          { questionId: question.id, optionText: "True", isCorrect: answer },
+          { questionId: question.id, optionText: "False", isCorrect: !answer },
+        ])
+        .returning()
+        .all()
+        .map(({ questionId, id, isCorrect }) => ({
+          questionId,
+          optionId: id,
+          correct: isCorrect,
+        }));
+    }
+  );
+
+  for (const [index, learner] of demoLearners.slice(7).entries()) {
+    // A small early-access cohort, 18 sign-ups in launch week, then a smaller follow-up.
+    const enrollmentOffset =
+      index < 3 ? -21 + index : index < 21 ? index % 3 : 29 + (index % 3);
+    const enrolledAt = addDays(launchMonday, enrollmentOffset);
+    const completedLessons =
+      index % 8 === 0 ? 3 : index % 4 === 0 ? 2 : index < 20 ? 1 : 0;
+    const openedLessons = Math.max(
+      completedLessons,
+      index < 17 ? 2 : index < 22 ? 1 : 0
+    );
+    recordWorkshopEnrollment(debuggingWorkshop, {
+      userId: learner.id,
+      enrolledAt,
+      openedLessons,
+      completedLessons,
+      daysToFirstCompletion: 4,
+      purchaseCountry:
+        index % 7 === 0 ? undefined : index % 4 === 0 ? "IN" : "US",
+    });
+
+    if (index < 17) {
+      const passedFirst = index % 5 === 0;
+      recordQuizAttempt(
+        learner.id,
+        debuggingQuiz,
+        debuggingOptions,
+        passedFirst ? [0, 1] : [0],
+        addDays(enrolledAt, 1).toISOString()
+      );
+      if (!passedFirst && index % 6 !== 1) {
+        recordQuizAttempt(
+          learner.id,
+          debuggingQuiz,
+          debuggingOptions,
+          [0, 1],
+          addDays(enrolledAt, 3).toISOString()
+        );
+      }
+    }
+  }
+
+  db.insert(schema.courses)
+    .values({
+      title: "API Observability",
+      slug: "api-observability",
+      description: "A draft course about logs, metrics, and request tracing.",
+      salesCopy: "Learn to observe API behavior in production.",
+      instructorId: instructor2.id,
+      categoryId: catBySlug["programming"].id,
+      status: CourseStatus.Draft,
+      createdAt: daysAgo(14),
+      updatedAt: daysAgo(14),
+    })
+    .run();
+
+  console.log("\n✓ Seed complete!");
+  console.log(
+    `  Users: ${9 + demoLearners.length} (9 original personas + ${demoLearners.length} demo learners)`
+  );
+  console.log(
+    "  Sarah Chen: TypeScript, archived Git workshop, React debugging launch"
+  );
+  console.log(
+    "  Marcus Johnson: Node.js APIs and an empty API Observability draft"
+  );
 }
 
-seed().catch(console.error);
+seed().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

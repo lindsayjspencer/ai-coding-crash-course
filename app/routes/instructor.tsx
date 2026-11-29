@@ -2,7 +2,9 @@ import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
 import { getInstructorEnrollmentStats } from "~/services/enrollmentService";
+import { getInstructorTrend } from "~/services/instructorTrendService";
 import { getInstructorCourseSales } from "~/services/purchaseService";
+import { getCourseFirstAttemptQuizStats } from "~/services/courseAnalyticsService";
 import { getInstructorQuizScoreStats } from "~/services/quizService";
 import { getCurrentUserId } from "~/lib/session";
 import { formatDollars } from "~/lib/utils";
@@ -10,8 +12,10 @@ import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
-import { AlertTriangle, BookOpen, GraduationCap, Plus, Users } from "lucide-react";
+import { AlertTriangle, BarChart3, BookOpen, GraduationCap, Plus, Users } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
+import { CourseComparison } from "~/components/instructor/course-comparison";
+import { CourseTrend } from "~/components/instructor/course-trend";
 import { data, isRouteErrorResponse } from "react-router";
 import { CourseStatus, UserRole } from "~/db/schema";
 
@@ -22,7 +26,7 @@ export function meta() {
   ];
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
+export async function loader({ request, url }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
 
   if (!currentUserId) {
@@ -40,11 +44,30 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const instructorCourses = getCoursesByInstructor(currentUserId);
+  const courseFilter = url.searchParams.get("courseId");
+  const selectedCourse = instructorCourses.find(
+    ({ id }) => String(id) === courseFilter,
+  );
+  if (courseFilter && !selectedCourse) {
+    throw data("Course not found.", { status: 404 });
+  }
+  const interval = url.searchParams.get("interval") === "week" ? "week" : "month";
+  const measure = url.searchParams.get("measure") === "sales" ? "sales" : "enrollments";
+  const trend = getInstructorTrend(
+    currentUserId,
+    selectedCourse?.id ?? null,
+    interval,
+    measure,
+  );
+
   const { enrollmentCount, completionRate, statsByCourse } =
     getInstructorEnrollmentStats(currentUserId);
   const { salesCents, salesByCourse } = getInstructorCourseSales(currentUserId);
   const { averageQuizScore, averageQuizScoreByCourse } =
     getInstructorQuizScoreStats(currentUserId);
+  const firstAttemptQuizStats = getCourseFirstAttemptQuizStats(
+    instructorCourses.map(({ id }) => id),
+  );
 
   const coursesWithStats = instructorCourses.map((course) => {
     const lessonCount = getLessonCountForCourse(course.id);
@@ -60,8 +83,16 @@ export async function loader({ request }: Route.LoaderArgs) {
       lessonCount,
       enrollmentCount: enrollmentStats?.enrollmentCount ?? 0,
       completionRate: enrollmentStats?.completionRate ?? null,
+      completionWithin30Days: enrollmentStats?.completionWithin30Days ?? {
+        completedCount: 0,
+        eligibleCount: 0,
+      },
       salesCents: salesByCourse.get(course.id) ?? 0,
       averageQuizScore: averageQuizScoreByCourse.get(course.id) ?? null,
+      firstAttemptQuizPass: firstAttemptQuizStats.get(course.id) ?? {
+        firstPassCount: 0,
+        attemptedCount: 0,
+      },
       createdAt: course.createdAt,
       updatedAt: course.updatedAt,
     };
@@ -70,6 +101,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return {
     overview: { enrollmentCount, salesCents, completionRate, averageQuizScore },
     courses: coursesWithStats,
+    trend,
   };
 }
 
@@ -157,7 +189,7 @@ export function HydrateFallback() {
 export default function InstructorDashboard({
   loaderData,
 }: Route.ComponentProps) {
-  const { overview, courses } = loaderData;
+  const { overview, courses, trend } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -214,6 +246,9 @@ export default function InstructorDashboard({
           </div>
         </CardContent>
       </Card>
+
+      {courses.length > 0 && <CourseComparison courses={courses} />}
+      {courses.length > 0 && <CourseTrend courses={courses} trend={trend} />}
 
       {courses.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -298,6 +333,12 @@ export default function InstructorDashboard({
                   <Link to={`/instructor/${course.id}/students`}>
                     <Users className="size-4" />
                     View students
+                  </Link>
+                </Button>
+                <Button asChild className="flex-1" variant="outline">
+                  <Link to={`/instructor/${course.id}/analytics`}>
+                    <BarChart3 className="size-4" />
+                    Analytics
                   </Link>
                 </Button>
               </CardFooter>

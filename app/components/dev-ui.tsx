@@ -44,6 +44,16 @@ export function DevUI({ users, currentUser, devCountry, countryTierInfo, countri
   const [minimized, setMinimized] = useState(false);
   const [open, setOpen] = useState(false);
   const location = useLocation();
+  const redirectTo = location.pathname + location.search;
+  let switchUserRedirectTo = redirectTo;
+  if (location.pathname === "/instructor") {
+    const searchParams = new URLSearchParams(location.search);
+    searchParams.delete("courseId");
+    switchUserRedirectTo = searchParams.size
+      ? `${location.pathname}?${searchParams}`
+      : location.pathname;
+  }
+
   if (minimized) {
     return (
       <div className="fixed bottom-4 right-4 z-50">
@@ -112,7 +122,7 @@ export function DevUI({ users, currentUser, devCountry, countryTierInfo, countri
                 <Form
                   key={user.id}
                   method="post"
-                  action={`/api/switch-user?redirectTo=${encodeURIComponent(location.pathname + location.search)}`}
+                  action={`/api/switch-user?redirectTo=${encodeURIComponent(switchUserRedirectTo)}`}
                 >
                   <input type="hidden" name="userId" value={user.id} />
                   <button
@@ -139,7 +149,7 @@ export function DevUI({ users, currentUser, devCountry, countryTierInfo, countri
           </div>
           <Form
             method="post"
-            action={`/api/set-dev-country?redirectTo=${encodeURIComponent(location.pathname + location.search)}`}
+            action={`/api/set-dev-country?redirectTo=${encodeURIComponent(redirectTo)}`}
           >
             <select
               name="country"
