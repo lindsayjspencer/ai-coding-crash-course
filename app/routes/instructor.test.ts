@@ -28,8 +28,8 @@ import { loader } from "./instructor";
 import { redeemCoupon } from "~/services/couponService";
 import { createTeamPurchase } from "~/services/purchaseService";
 
-async function loadMyCourses(userId?: number) {
-  const url = new URL("http://localhost/instructor");
+async function loadMyCourses(userId?: number, search = "") {
+  const url = new URL(`http://localhost/instructor${search}`);
   const request = new Request(url);
   if (userId !== undefined) {
     request.headers.set("Cookie", await setCurrentUserId(request, userId));
@@ -399,10 +399,182 @@ it("returns zero students and sales for an instructor with no courses", async ()
     .returning()
     .get();
 
-  await expect(loadMyCourses(instructor.id)).resolves.toEqual({
+  await expect(loadMyCourses(instructor.id)).resolves.toMatchObject({
     overview: { enrollmentCount: 0, salesCents: 0, completionRate: null, averageQuizScore: null },
     courses: [],
+    trend: {
+      courseId: null,
+      interval: "month",
+      buckets: Array.from({ length: 12 }, () => expect.objectContaining({ value: 0 })),
+    },
   });
+});
+
+it("shows 12 UTC calendar months, including quiet months and the current partial month", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-14T12:00:00.000Z"));
+
+  const [oldStudent, januaryStudent, futureStudent] = testDb
+    .insert(users)
+    .values([
+      { name: "Old", email: "old@example.com", role: UserRole.Student },
+      { name: "January", email: "january@example.com", role: UserRole.Student },
+      { name: "Future", email: "future@example.com", role: UserRole.Student },
+    ])
+    .returning()
+    .all();
+  testDb
+    .insert(enrollments)
+    .values([
+      {
+        courseId: base.course.id,
+        userId: oldStudent.id,
+        enrolledAt: "2025-01-31T23:59:59.999Z",
+      },
+      {
+        courseId: base.course.id,
+        userId: base.user.id,
+        enrolledAt: "2025-02-01T00:00:00.000Z",
+      },
+      {
+        courseId: base.course.id,
+        userId: base.user.id,
+        enrolledAt: "2025-03-01T00:00:00.000Z",
+      },
+      {
+        courseId: base.course.id,
+        userId: januaryStudent.id,
+        enrolledAt: "2026-01-14T12:00:00.000Z",
+      },
+      {
+        courseId: base.course.id,
+        userId: futureStudent.id,
+        enrolledAt: "2026-01-15T00:00:00.000Z",
+      },
+    ])
+    .run();
+
+  const { trend } = await loadMyCourses(base.instructor.id);
+  expect(trend).toEqual({
+    interval: "month",
+    courseId: null,
+    buckets: [
+      { startDate: "2025-02-01", value: 1 },
+      { startDate: "2025-03-01", value: 0 },
+      { startDate: "2025-04-01", value: 0 },
+      { startDate: "2025-05-01", value: 0 },
+      { startDate: "2025-06-01", value: 0 },
+      { startDate: "2025-07-01", value: 0 },
+      { startDate: "2025-08-01", value: 0 },
+      { startDate: "2025-09-01", value: 0 },
+      { startDate: "2025-10-01", value: 0 },
+      { startDate: "2025-11-01", value: 0 },
+      { startDate: "2025-12-01", value: 0 },
+      { startDate: "2026-01-01", value: 1 },
+    ],
+  });
+});
+
+it("counts each course enrollment in Monday-start weeks and filters to an owned archived course", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-14T12:00:00.000Z"));
+
+  const [otherInstructor, secondStudent, earlyStudent] = testDb
+    .insert(users)
+    .values([
+      { name: "Other Instructor", email: "other@example.com", role: UserRole.Instructor },
+      { name: "Second Student", email: "second@example.com", role: UserRole.Student },
+      { name: "Early Student", email: "early@example.com", role: UserRole.Student },
+    ])
+    .returning()
+    .all();
+  const [archivedCourse, foreignCourse] = testDb
+    .insert(courses)
+    .values([
+      {
+        title: "Archived Course",
+        slug: "archived-course",
+        description: "An archived course",
+        salesCopy: "Archived course sales copy",
+        instructorId: base.instructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Archived,
+      },
+      {
+        title: "Other Course",
+        slug: "other-course",
+        description: "Another instructor's course",
+        salesCopy: "Other course sales copy",
+        instructorId: otherInstructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Published,
+      },
+    ])
+    .returning()
+    .all();
+
+  testDb.insert(enrollments).values([
+    {
+      courseId: base.course.id,
+      userId: earlyStudent.id,
+      enrolledAt: "2025-10-26T23:59:59.999Z",
+    },
+    {
+      courseId: base.course.id,
+      userId: secondStudent.id,
+      enrolledAt: "2025-10-27T00:00:00.000Z",
+    },
+    {
+      courseId: base.course.id,
+      userId: base.user.id,
+      enrolledAt: "2026-01-11T23:59:59.999Z",
+    },
+    {
+      courseId: archivedCourse.id,
+      userId: secondStudent.id,
+      enrolledAt: "2026-01-11T23:59:59.999Z",
+    },
+    {
+      courseId: archivedCourse.id,
+      userId: base.user.id,
+      enrolledAt: "2026-01-12T00:00:00.000Z",
+    },
+    {
+      courseId: foreignCourse.id,
+      userId: earlyStudent.id,
+      enrolledAt: "2026-01-12T00:00:00.000Z",
+    },
+  ]).run();
+
+  const allCourses = await loadMyCourses(base.instructor.id, "?interval=week");
+  expect(allCourses.trend).toMatchObject({ interval: "week", courseId: null });
+  expect(allCourses.trend.buckets).toHaveLength(12);
+  expect(allCourses.trend.buckets[0]).toEqual({ startDate: "2025-10-27", value: 1 });
+  expect(allCourses.trend.buckets.slice(-3)).toEqual([
+    { startDate: "2025-12-29", value: 0 },
+    { startDate: "2026-01-05", value: 2 },
+    { startDate: "2026-01-12", value: 1 },
+  ]);
+
+  const archived = await loadMyCourses(
+    base.instructor.id,
+    `?interval=week&courseId=${archivedCourse.id}`,
+  );
+  expect(archived.trend.courseId).toBe(archivedCourse.id);
+  expect(archived.trend.buckets.map(({ value }) => value)).toEqual([
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+  ]);
+
+  const other = await loadMyCourses(otherInstructor.id, "?interval=week");
+  expect(other.trend.buckets.map(({ value }) => value)).toEqual([
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+  ]);
+  await expect(
+    loadMyCourses(base.instructor.id, `?courseId=${foreignCourse.id}`),
+  ).rejects.toMatchObject({ init: { status: 404 } });
+  await expect(
+    loadMyCourses(base.instructor.id, "?courseId=99999"),
+  ).rejects.toMatchObject({ init: { status: 404 } });
 });
 
 it("requires a signed-in user", async () => {

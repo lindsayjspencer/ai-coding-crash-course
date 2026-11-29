@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
 import { getInstructorEnrollmentStats } from "~/services/enrollmentService";
+import { getInstructorEnrollmentTrend } from "~/services/instructorTrendService";
 import { getInstructorCourseSales } from "~/services/purchaseService";
 import { getInstructorQuizScoreStats } from "~/services/quizService";
 import { getCurrentUserId } from "~/lib/session";
@@ -13,6 +14,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BarChart3, BookOpen, GraduationCap, Plus, Users } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { CourseComparison } from "~/components/instructor/course-comparison";
+import { CourseTrend } from "~/components/instructor/course-trend";
 import { data, isRouteErrorResponse } from "react-router";
 import { CourseStatus, UserRole } from "~/db/schema";
 
@@ -23,7 +25,7 @@ export function meta() {
   ];
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
+export async function loader({ request, url }: Route.LoaderArgs) {
   const currentUserId = await getCurrentUserId(request);
 
   if (!currentUserId) {
@@ -41,6 +43,20 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const instructorCourses = getCoursesByInstructor(currentUserId);
+  const courseFilter = url.searchParams.get("courseId");
+  const selectedCourse = instructorCourses.find(
+    ({ id }) => String(id) === courseFilter,
+  );
+  if (courseFilter && !selectedCourse) {
+    throw data("Course not found.", { status: 404 });
+  }
+  const interval = url.searchParams.get("interval") === "week" ? "week" : "month";
+  const trend = getInstructorEnrollmentTrend(
+    currentUserId,
+    selectedCourse?.id ?? null,
+    interval,
+  );
+
   const { enrollmentCount, completionRate, statsByCourse } =
     getInstructorEnrollmentStats(currentUserId);
   const { salesCents, salesByCourse } = getInstructorCourseSales(currentUserId);
@@ -75,6 +91,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return {
     overview: { enrollmentCount, salesCents, completionRate, averageQuizScore },
     courses: coursesWithStats,
+    trend,
   };
 }
 
@@ -162,7 +179,7 @@ export function HydrateFallback() {
 export default function InstructorDashboard({
   loaderData,
 }: Route.ComponentProps) {
-  const { overview, courses } = loaderData;
+  const { overview, courses, trend } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -221,6 +238,7 @@ export default function InstructorDashboard({
       </Card>
 
       {courses.length > 0 && <CourseComparison courses={courses} />}
+      {courses.length > 0 && <CourseTrend courses={courses} trend={trend} />}
 
       {courses.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">
