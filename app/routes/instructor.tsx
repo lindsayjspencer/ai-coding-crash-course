@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
 import { getInstructorEnrollmentStats } from "~/services/enrollmentService";
-import { getInstructorEnrollmentTrend } from "~/services/instructorTrendService";
+import { getInstructorTrend } from "~/services/instructorTrendService";
 import { getInstructorCourseSales } from "~/services/purchaseService";
 import { getCourseFirstAttemptQuizStats } from "~/services/courseAnalyticsService";
 import { getInstructorQuizScoreStats } from "~/services/quizService";
@@ -52,10 +52,12 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     throw data("Course not found.", { status: 404 });
   }
   const interval = url.searchParams.get("interval") === "week" ? "week" : "month";
-  const trend = getInstructorEnrollmentTrend(
+  const measure = url.searchParams.get("measure") === "sales" ? "sales" : "enrollments";
+  const trend = getInstructorTrend(
     currentUserId,
     selectedCourse?.id ?? null,
     interval,
+    measure,
   );
 
   const { enrollmentCount, completionRate, statsByCourse } =

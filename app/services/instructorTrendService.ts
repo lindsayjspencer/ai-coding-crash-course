@@ -1,10 +1,12 @@
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, enrollments } from "~/db/schema";
+import { courses, enrollments, purchases } from "~/db/schema";
 
 export type TrendInterval = "month" | "week";
+export type TrendMeasure = "enrollments" | "sales";
 
 const PERIOD_COUNT = 12;
+const SQLITE_UTC_TIMESTAMP = "%Y-%m-%dT%H:%M:%fZ";
 
 function getPeriodStart(date: Date, interval: TrendInterval) {
   const start = new Date(date.getTime());
@@ -32,10 +34,42 @@ function getDateKey(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-export function getInstructorEnrollmentTrend(
+function getEnrollmentEntries(
+  courseFilter: SQL | undefined,
+  from: string,
+  through: string
+) {
+  // A current learner/course pair belongs to the earliest of its enrollment dates.
+  const firstEnrollment = sql<string>`min(strftime(${SQLITE_UTC_TIMESTAMP}, ${enrollments.enrolledAt}))`;
+  return db
+    .select({ date: firstEnrollment, value: sql<number>`1` })
+    .from(enrollments)
+    .innerJoin(courses, eq(courses.id, enrollments.courseId))
+    .where(courseFilter)
+    .groupBy(enrollments.courseId, enrollments.userId)
+    .having(and(gte(firstEnrollment, from), lte(firstEnrollment, through)))
+    .all();
+}
+
+function getSalesEntries(
+  courseFilter: SQL | undefined,
+  from: string,
+  through: string
+) {
+  const purchasedAt = sql<string>`strftime(${SQLITE_UTC_TIMESTAMP}, ${purchases.createdAt})`;
+  return db
+    .select({ date: purchasedAt, value: purchases.amountPaid })
+    .from(purchases)
+    .innerJoin(courses, eq(courses.id, purchases.courseId))
+    .where(and(courseFilter, gte(purchasedAt, from), lte(purchasedAt, through)))
+    .all();
+}
+
+export function getInstructorTrend(
   instructorId: number,
   courseId: number | null,
-  interval: TrendInterval
+  interval: TrendInterval,
+  measure: TrendMeasure
 ) {
   const now = new Date();
   const currentStart = getPeriodStart(now, interval);
@@ -45,35 +79,26 @@ export function getInstructorEnrollmentTrend(
     buckets.set(getDateKey(shiftPeriod(firstStart, interval, index)), 0);
   }
 
-  // A current learner/course pair belongs to the earliest of its enrollment dates.
-  const firstEnrollment = sql<string>`min(strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.enrolledAt}))`;
-  const rows = db
-    .select({ enrolledAt: firstEnrollment })
-    .from(enrollments)
-    .innerJoin(courses, eq(courses.id, enrollments.courseId))
-    .where(
-      and(
-        eq(courses.instructorId, instructorId),
-        courseId === null ? undefined : eq(courses.id, courseId)
-      )
-    )
-    .groupBy(enrollments.courseId, enrollments.userId)
-    .having(
-      and(
-        gte(firstEnrollment, firstStart.toISOString()),
-        lte(firstEnrollment, now.toISOString())
-      )
-    )
-    .all();
+  const courseFilter = and(
+    eq(courses.instructorId, instructorId),
+    courseId === null ? undefined : eq(courses.id, courseId)
+  );
+  const from = firstStart.toISOString();
+  const through = now.toISOString();
+  const entries =
+    measure === "sales"
+      ? getSalesEntries(courseFilter, from, through)
+      : getEnrollmentEntries(courseFilter, from, through);
 
-  for (const { enrolledAt } of rows) {
-    const key = getDateKey(getPeriodStart(new Date(enrolledAt), interval));
-    buckets.set(key, (buckets.get(key) ?? 0) + 1);
+  for (const { date, value } of entries) {
+    const key = getDateKey(getPeriodStart(new Date(date), interval));
+    buckets.set(key, (buckets.get(key) ?? 0) + value);
   }
 
   return {
     interval,
     courseId,
+    measure,
     buckets: Array.from(buckets, ([startDate, value]) => ({
       startDate,
       value,

@@ -477,6 +477,7 @@ it("shows 12 UTC calendar months, including quiet months and the current partial
 
   const { trend } = await loadMyCourses(base.instructor.id);
   expect(trend).toEqual({
+    measure: "enrollments",
     interval: "month",
     courseId: null,
     buckets: [
@@ -595,6 +596,95 @@ it("counts each course enrollment in Monday-start weeks and filters to an owned 
   ).rejects.toMatchObject({ init: { status: 404 } });
   await expect(
     loadMyCourses(base.instructor.id, "?courseId=99999"),
+  ).rejects.toMatchObject({ init: { status: 404 } });
+});
+
+it("buckets recorded sales by purchase date and counts team redemptions as enrollments", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-11T23:59:59.999Z"));
+
+  const [otherInstructor, secondStudent] = testDb
+    .insert(users)
+    .values([
+      { name: "Other Instructor", email: "other@example.com", role: UserRole.Instructor },
+      { name: "Second Student", email: "second@example.com", role: UserRole.Student },
+    ])
+    .returning()
+    .all();
+  const [archivedCourse, foreignCourse] = testDb
+    .insert(courses)
+    .values([
+      {
+        title: "Archived Course",
+        slug: "archived-course",
+        description: "An archived course",
+        salesCopy: "Archived course sales copy",
+        instructorId: base.instructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Archived,
+        price: 10_000,
+      },
+      {
+        title: "Other Course",
+        slug: "other-course",
+        description: "Another instructor's course",
+        salesCopy: "Other course sales copy",
+        instructorId: otherInstructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Published,
+      },
+    ])
+    .returning()
+    .all();
+
+  testDb.insert(purchases).values([
+    { courseId: archivedCourse.id, userId: base.user.id, amountPaid: 2_500, country: "IN" },
+    { courseId: archivedCourse.id, userId: secondStudent.id, amountPaid: 2_500, country: "IN" },
+    { courseId: foreignCourse.id, userId: base.user.id, amountPaid: 9_999 },
+  ]).run();
+  const { coupons } = createTeamPurchase(base.user.id, base.course.id, 12_345, "US", 3);
+
+  vi.setSystemTime(new Date("2026-01-12T00:00:00.000Z"));
+  expect(redeemCoupon(coupons[0].code, base.user.id, "US").ok).toBe(true);
+  expect(redeemCoupon(coupons[1].code, secondStudent.id, "US").ok).toBe(true);
+
+  const sales = await loadMyCourses(base.instructor.id, "?measure=sales&interval=week");
+  expect(sales).toMatchObject({
+    overview: { salesCents: 17_345 },
+    trend: { measure: "sales", interval: "week", courseId: null },
+  });
+  expect(sales.trend.buckets).toHaveLength(12);
+  expect(sales.trend.buckets.slice(-3)).toEqual([
+    { startDate: "2025-12-29", value: 0 },
+    { startDate: "2026-01-05", value: 17_345 },
+    { startDate: "2026-01-12", value: 0 },
+  ]);
+
+  const archived = await loadMyCourses(
+    base.instructor.id,
+    `?measure=sales&courseId=${archivedCourse.id}`,
+  );
+  expect(archived.trend).toMatchObject({ courseId: archivedCourse.id, interval: "month" });
+  expect(archived.trend.buckets.slice(-2)).toEqual([
+    { startDate: "2025-12-01", value: 0 },
+    { startDate: "2026-01-01", value: 5_000 },
+  ]);
+
+  const activities = await loadMyCourses(
+    base.instructor.id,
+    `?measure=enrollments&interval=week&courseId=${base.course.id}`,
+  );
+  expect(activities.trend).toMatchObject({
+    interval: "week",
+    measure: "enrollments",
+    courseId: base.course.id,
+  });
+  expect(activities.trend.buckets.slice(-2)).toEqual([
+    { startDate: "2026-01-05", value: 0 },
+    { startDate: "2026-01-12", value: 2 },
+  ]);
+  await expect(
+    loadMyCourses(base.instructor.id, `?measure=sales&courseId=${foreignCourse.id}`),
   ).rejects.toMatchObject({ init: { status: 404 } });
 });
 
