@@ -10,6 +10,7 @@ type ComparisonCourse = {
   status: CourseStatus;
   enrollmentCount: number;
   completionWithin30Days: { completedCount: number; eligibleCount: number };
+  firstAttemptQuizPass: { firstPassCount: number; attemptedCount: number };
 };
 
 const metrics = [
@@ -28,6 +29,16 @@ const metrics = [
         ? null
         : completionWithin30Days.completedCount /
           completionWithin30Days.eligibleCount,
+  },
+  {
+    key: "first-attempt-pass",
+    label: "First-attempt quiz pass rate",
+    defaultDirection: "ascending",
+    value: ({ firstAttemptQuizPass }: ComparisonCourse) =>
+      firstAttemptQuizPass.attemptedCount === 0
+        ? null
+        : firstAttemptQuizPass.firstPassCount /
+          firstAttemptQuizPass.attemptedCount,
   },
 ] as const;
 
@@ -115,6 +126,7 @@ export function CourseComparison({ courses }: { courses: ComparisonCourse[] }) {
                   status,
                   enrollmentCount,
                   completionWithin30Days,
+                  firstAttemptQuizPass,
                 }) => (
                   <tr key={id} className="border-b last:border-b-0">
                     <th scope="row" className="py-3 pr-4 font-medium">
@@ -132,6 +144,12 @@ export function CourseComparison({ courses }: { courses: ComparisonCourse[] }) {
                       <AnalyticsRate
                         numerator={completionWithin30Days.completedCount}
                         denominator={completionWithin30Days.eligibleCount}
+                      />
+                    </td>
+                    <td className="py-3 pl-4">
+                      <AnalyticsRate
+                        numerator={firstAttemptQuizPass.firstPassCount}
+                        denominator={firstAttemptQuizPass.attemptedCount}
                       />
                     </td>
                   </tr>

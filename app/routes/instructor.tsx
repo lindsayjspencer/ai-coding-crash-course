@@ -4,6 +4,7 @@ import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/cour
 import { getInstructorEnrollmentStats } from "~/services/enrollmentService";
 import { getInstructorEnrollmentTrend } from "~/services/instructorTrendService";
 import { getInstructorCourseSales } from "~/services/purchaseService";
+import { getCourseFirstAttemptQuizStats } from "~/services/courseAnalyticsService";
 import { getInstructorQuizScoreStats } from "~/services/quizService";
 import { getCurrentUserId } from "~/lib/session";
 import { formatDollars } from "~/lib/utils";
@@ -62,6 +63,9 @@ export async function loader({ request, url }: Route.LoaderArgs) {
   const { salesCents, salesByCourse } = getInstructorCourseSales(currentUserId);
   const { averageQuizScore, averageQuizScoreByCourse } =
     getInstructorQuizScoreStats(currentUserId);
+  const firstAttemptQuizStats = getCourseFirstAttemptQuizStats(
+    instructorCourses.map(({ id }) => id),
+  );
 
   const coursesWithStats = instructorCourses.map((course) => {
     const lessonCount = getLessonCountForCourse(course.id);
@@ -83,6 +87,10 @@ export async function loader({ request, url }: Route.LoaderArgs) {
       },
       salesCents: salesByCourse.get(course.id) ?? 0,
       averageQuizScore: averageQuizScoreByCourse.get(course.id) ?? null,
+      firstAttemptQuizPass: firstAttemptQuizStats.get(course.id) ?? {
+        firstPassCount: 0,
+        attemptedCount: 0,
+      },
       createdAt: course.createdAt,
       updatedAt: course.updatedAt,
     };

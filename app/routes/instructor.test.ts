@@ -269,7 +269,7 @@ it("reports recorded sales for the instructor's courses, including archived cour
   expect(dashboard.courses).toHaveLength(2);
 });
 
-it("averages the best eligible score per student and quiz across owned courses", async () => {
+it("pools first attempts across owned quizzes and separately averages each best score", async () => {
   const [secondStudent, otherInstructor] = testDb
     .insert(users)
     .values([
@@ -327,14 +327,16 @@ it("averages the best eligible score per student and quiz across owned courses",
   createQuizForCourse(archivedCourse.id, "Unattempted quiz");
   const otherQuiz = createQuizForCourse(otherCourse.id, "Other quiz");
 
+  const enrolledAt = "2025-12-31T00:00:00.000Z";
+  const attemptedAt = "2026-01-01T00:00:00.000Z";
   testDb
     .insert(enrollments)
     .values([
-      { courseId: base.course.id, userId: base.user.id },
-      { courseId: base.course.id, userId: base.user.id },
-      { courseId: base.course.id, userId: secondStudent.id },
-      { courseId: archivedCourse.id, userId: base.user.id },
-      { courseId: otherCourse.id, userId: secondStudent.id },
+      { courseId: base.course.id, userId: base.user.id, enrolledAt },
+      { courseId: base.course.id, userId: base.user.id, enrolledAt },
+      { courseId: base.course.id, userId: secondStudent.id, enrolledAt },
+      { courseId: archivedCourse.id, userId: base.user.id, enrolledAt },
+      { courseId: otherCourse.id, userId: secondStudent.id, enrolledAt },
     ])
     .run();
   testDb
@@ -345,20 +347,21 @@ it("averages the best eligible score per student and quiz across owned courses",
         userId: base.user.id,
         score: 0.75,
         passed: true,
-        attemptedAt: "2026-01-01T00:00:00.000Z",
+        attemptedAt: "2026-01-02T00:00:00.000Z",
       },
       {
         quizId: publishedQuiz.id,
         userId: base.user.id,
         score: 0.5,
         passed: false,
-        attemptedAt: "2026-01-02T00:00:00.000Z",
+        attemptedAt: "2026-01-03T00:00:00.000Z",
       },
-      { quizId: publishedQuiz.id, userId: secondStudent.id, score: 0, passed: false },
-      { quizId: secondQuiz.id, userId: base.user.id, score: 0.375, passed: false },
-      { quizId: archivedQuiz.id, userId: base.user.id, score: 0.25, passed: false },
-      { quizId: archivedQuiz.id, userId: secondStudent.id, score: 1, passed: true },
-      { quizId: otherQuiz.id, userId: secondStudent.id, score: 1, passed: true },
+      { quizId: publishedQuiz.id, userId: base.user.id, score: 0.5, passed: false, attemptedAt },
+      { quizId: publishedQuiz.id, userId: secondStudent.id, score: 0, passed: false, attemptedAt },
+      { quizId: secondQuiz.id, userId: base.user.id, score: 0.375, passed: true, attemptedAt },
+      { quizId: archivedQuiz.id, userId: base.user.id, score: 0.25, passed: false, attemptedAt },
+      { quizId: archivedQuiz.id, userId: secondStudent.id, score: 1, passed: true, attemptedAt },
+      { quizId: otherQuiz.id, userId: secondStudent.id, score: 1, passed: true, attemptedAt },
     ])
     .run();
 
@@ -366,9 +369,26 @@ it("averages the best eligible score per student and quiz across owned courses",
   expect(dashboard).toMatchObject({
     overview: { averageQuizScore: 0.34375 },
     courses: expect.arrayContaining([
-      expect.objectContaining({ id: base.course.id, averageQuizScore: 0.375 }),
-      expect.objectContaining({ id: archivedCourse.id, averageQuizScore: 0.25 }),
+      expect.objectContaining({
+        id: base.course.id,
+        averageQuizScore: 0.375,
+        firstAttemptQuizPass: { firstPassCount: 1, attemptedCount: 3 },
+      }),
+      expect.objectContaining({
+        id: archivedCourse.id,
+        averageQuizScore: 0.25,
+        firstAttemptQuizPass: { firstPassCount: 0, attemptedCount: 1 },
+      }),
     ]),
+  });
+  expect(dashboard.courses).toHaveLength(2);
+  await expect(loadMyCourses(otherInstructor.id)).resolves.toMatchObject({
+    courses: [
+      {
+        id: otherCourse.id,
+        firstAttemptQuizPass: { firstPassCount: 1, attemptedCount: 1 },
+      },
+    ],
   });
 });
 
@@ -383,6 +403,7 @@ it("returns zero students and sales and no quiz average for an empty course", as
         completionRate: null,
         averageQuizScore: null,
         completionWithin30Days: { completedCount: 0, eligibleCount: 0 },
+        firstAttemptQuizPass: { firstPassCount: 0, attemptedCount: 0 },
       },
     ],
   });

@@ -151,3 +151,20 @@ export function getCourseQuizAnalytics(
     )
     .all();
 }
+
+export function getCourseFirstAttemptQuizStats(courseIds: number[]) {
+  const statsByCourse = new Map<
+    number,
+    { firstPassCount: number; attemptedCount: number }
+  >();
+
+  for (const quiz of getCourseQuizAnalytics(courseIds, "all", new Date())) {
+    const previous = statsByCourse.get(quiz.courseId);
+    statsByCourse.set(quiz.courseId, {
+      firstPassCount: (previous?.firstPassCount ?? 0) + quiz.firstPassCount,
+      attemptedCount: (previous?.attemptedCount ?? 0) + quiz.attemptedCount,
+    });
+  }
+
+  return statsByCourse;
+}
