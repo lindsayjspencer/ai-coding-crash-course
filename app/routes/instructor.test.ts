@@ -4,7 +4,11 @@ import {
   CourseStatus,
   courses,
   enrollments,
+  lessons,
+  modules,
   purchases,
+  quizAttempts,
+  quizzes,
   UserRole,
   users,
 } from "~/db/schema";
@@ -198,11 +202,114 @@ it("reports recorded sales for the instructor's courses, including archived cour
   expect(dashboard.courses).toHaveLength(2);
 });
 
-it("returns zero students and sales for a course with no enrollments or purchases", async () => {
+it("averages the best eligible score per student and quiz across owned courses", async () => {
+  const [secondStudent, otherInstructor] = testDb
+    .insert(users)
+    .values([
+      { name: "Second Student", email: "second@example.com", role: UserRole.Student },
+      { name: "Other Instructor", email: "other@example.com", role: UserRole.Instructor },
+    ])
+    .returning()
+    .all();
+  const [archivedCourse, otherCourse] = testDb
+    .insert(courses)
+    .values([
+      {
+        title: "Archived Course",
+        slug: "archived-course",
+        description: "An archived course",
+        salesCopy: "Archived course sales copy",
+        instructorId: base.instructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Archived,
+      },
+      {
+        title: "Other Course",
+        slug: "other-course",
+        description: "Another instructor's course",
+        salesCopy: "Other course sales copy",
+        instructorId: otherInstructor.id,
+        categoryId: base.category.id,
+        status: CourseStatus.Published,
+      },
+    ])
+    .returning()
+    .all();
+
+  function createQuizForCourse(courseId: number, title: string) {
+    const module = testDb
+      .insert(modules)
+      .values({ courseId, title, position: 1 })
+      .returning()
+      .get();
+    const lesson = testDb
+      .insert(lessons)
+      .values({ moduleId: module.id, title, position: 1 })
+      .returning()
+      .get();
+    return testDb
+      .insert(quizzes)
+      .values({ lessonId: lesson.id, title, passingScore: 0.7 })
+      .returning()
+      .get();
+  }
+
+  const publishedQuiz = createQuizForCourse(base.course.id, "First quiz");
+  const secondQuiz = createQuizForCourse(base.course.id, "Second quiz");
+  const archivedQuiz = createQuizForCourse(archivedCourse.id, "Archived quiz");
+  createQuizForCourse(archivedCourse.id, "Unattempted quiz");
+  const otherQuiz = createQuizForCourse(otherCourse.id, "Other quiz");
+
+  testDb
+    .insert(enrollments)
+    .values([
+      { courseId: base.course.id, userId: base.user.id },
+      { courseId: base.course.id, userId: base.user.id },
+      { courseId: base.course.id, userId: secondStudent.id },
+      { courseId: archivedCourse.id, userId: base.user.id },
+      { courseId: otherCourse.id, userId: secondStudent.id },
+    ])
+    .run();
+  testDb
+    .insert(quizAttempts)
+    .values([
+      {
+        quizId: publishedQuiz.id,
+        userId: base.user.id,
+        score: 0.75,
+        passed: true,
+        attemptedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        quizId: publishedQuiz.id,
+        userId: base.user.id,
+        score: 0.5,
+        passed: false,
+        attemptedAt: "2026-01-02T00:00:00.000Z",
+      },
+      { quizId: publishedQuiz.id, userId: secondStudent.id, score: 0, passed: false },
+      { quizId: secondQuiz.id, userId: base.user.id, score: 0.375, passed: false },
+      { quizId: archivedQuiz.id, userId: base.user.id, score: 0.25, passed: false },
+      { quizId: archivedQuiz.id, userId: secondStudent.id, score: 1, passed: true },
+      { quizId: otherQuiz.id, userId: secondStudent.id, score: 1, passed: true },
+    ])
+    .run();
+
+  const dashboard = await loadMyCourses(base.instructor.id);
+  expect(dashboard).toMatchObject({
+    overview: { averageQuizScore: 0.34375 },
+    courses: expect.arrayContaining([
+      expect.objectContaining({ id: base.course.id, averageQuizScore: 0.375 }),
+      expect.objectContaining({ id: archivedCourse.id, averageQuizScore: 0.25 }),
+    ]),
+  });
+});
+
+it("returns zero students and sales and no quiz average for an empty course", async () => {
   await expect(loadMyCourses(base.instructor.id)).resolves.toMatchObject({
-    overview: { enrollmentCount: 0, salesCents: 0, completionRate: null },
+    overview: { enrollmentCount: 0, salesCents: 0, completionRate: null, averageQuizScore: null },
     courses: [
-      { id: base.course.id, enrollmentCount: 0, salesCents: 0, completionRate: null },
+      { id: base.course.id, enrollmentCount: 0, salesCents: 0, completionRate: null, averageQuizScore: null },
     ],
   });
 });
@@ -219,7 +326,7 @@ it("returns zero students and sales for an instructor with no courses", async ()
     .get();
 
   await expect(loadMyCourses(instructor.id)).resolves.toEqual({
-    overview: { enrollmentCount: 0, salesCents: 0, completionRate: null },
+    overview: { enrollmentCount: 0, salesCents: 0, completionRate: null, averageQuizScore: null },
     courses: [],
   });
 });

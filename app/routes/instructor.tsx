@@ -3,6 +3,7 @@ import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
 import { getInstructorEnrollmentStats } from "~/services/enrollmentService";
 import { getInstructorCourseSales } from "~/services/purchaseService";
+import { getInstructorQuizScoreStats } from "~/services/quizService";
 import { getCurrentUserId } from "~/lib/session";
 import { formatDollars } from "~/lib/utils";
 import { getUserById } from "~/services/userService";
@@ -42,6 +43,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { enrollmentCount, completionRate, statsByCourse } =
     getInstructorEnrollmentStats(currentUserId);
   const { salesCents, salesByCourse } = getInstructorCourseSales(currentUserId);
+  const { averageQuizScore, averageQuizScoreByCourse } =
+    getInstructorQuizScoreStats(currentUserId);
 
   const coursesWithStats = instructorCourses.map((course) => {
     const lessonCount = getLessonCountForCourse(course.id);
@@ -58,19 +61,24 @@ export async function loader({ request }: Route.LoaderArgs) {
       enrollmentCount: enrollmentStats?.enrollmentCount ?? 0,
       completionRate: enrollmentStats?.completionRate ?? null,
       salesCents: salesByCourse.get(course.id) ?? 0,
+      averageQuizScore: averageQuizScoreByCourse.get(course.id) ?? null,
       createdAt: course.createdAt,
       updatedAt: course.updatedAt,
     };
   });
 
   return {
-    overview: { enrollmentCount, salesCents, completionRate },
+    overview: { enrollmentCount, salesCents, completionRate, averageQuizScore },
     courses: coursesWithStats,
   };
 }
 
 function formatCompletionRate(rate: number | null) {
   return rate === null ? "No enrollments yet" : `${rate}%`;
+}
+
+function formatAverageQuizScore(score: number | null) {
+  return score === null ? "No attempts yet" : `${Math.round(score * 100)}%`;
 }
 
 function statusBadge(status: string) {
@@ -115,6 +123,7 @@ export function HydrateFallback() {
             <Skeleton className="h-8 w-32" />
             <Skeleton className="h-8 w-32" />
             <Skeleton className="h-8 w-32" />
+            <Skeleton className="h-8 w-32" />
           </div>
         </CardContent>
       </Card>
@@ -131,6 +140,7 @@ export function HydrateFallback() {
                 <Skeleton className="h-4 w-20" />
                 <Skeleton className="h-4 w-20" />
               </div>
+              <Skeleton className="mt-2 h-4 w-32" />
               <Skeleton className="mt-2 h-4 w-32" />
               <Skeleton className="mt-2 h-4 w-32" />
             </CardContent>
@@ -194,6 +204,12 @@ export default function InstructorDashboard({
                 {formatCompletionRate(overview.completionRate)}
               </span>
               <span className="text-sm text-muted-foreground">Completion rate</span>
+            </p>
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-2xl font-semibold">
+                {formatAverageQuizScore(overview.averageQuizScore)}
+              </span>
+              <span className="text-sm text-muted-foreground">Average quiz score</span>
             </p>
           </div>
         </CardContent>
@@ -262,6 +278,12 @@ export default function InstructorDashboard({
                   Completion rate{" "}
                   <span className="font-medium text-foreground">
                     {formatCompletionRate(course.completionRate)}
+                  </span>
+                </p>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Average quiz score{" "}
+                  <span className="font-medium text-foreground">
+                    {formatAverageQuizScore(course.averageQuizScore)}
                   </span>
                 </p>
               </CardContent>

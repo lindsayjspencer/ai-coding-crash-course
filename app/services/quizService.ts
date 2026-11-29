@@ -1,6 +1,10 @@
-import { eq, and, sql, desc } from "drizzle-orm";
+import { eq, and, sql, desc, count, max, sum } from "drizzle-orm";
 import { db } from "~/db";
 import {
+  courses,
+  enrollments,
+  lessons,
+  modules,
   quizzes,
   quizQuestions,
   quizOptions,
@@ -12,6 +16,53 @@ import {
 // ─── Quiz Service ───
 // Handles quiz CRUD, question/option management, and attempt recording.
 // Uses positional parameters (project convention).
+
+export function getInstructorQuizScoreStats(instructorId: number) {
+  const bestScores = db
+    .select({
+      courseId: courses.id,
+      score: max(quizAttempts.score).as("best_score"),
+    })
+    .from(quizAttempts)
+    .innerJoin(quizzes, eq(quizzes.id, quizAttempts.quizId))
+    .innerJoin(lessons, eq(lessons.id, quizzes.lessonId))
+    .innerJoin(modules, eq(modules.id, lessons.moduleId))
+    .innerJoin(courses, eq(courses.id, modules.courseId))
+    .innerJoin(
+      enrollments,
+      and(
+        eq(enrollments.courseId, courses.id),
+        eq(enrollments.userId, quizAttempts.userId),
+      ),
+    )
+    .where(eq(courses.instructorId, instructorId))
+    .groupBy(courses.id, quizAttempts.userId, quizAttempts.quizId)
+    .as("best_scores");
+
+  const courseScores = db
+    .select({
+      courseId: bestScores.courseId,
+      scoreSum: sum(bestScores.score).mapWith(Number),
+      scoreCount: count(),
+    })
+    .from(bestScores)
+    .groupBy(bestScores.courseId)
+    .all();
+
+  let totalScore = 0;
+  let totalScoreCount = 0;
+  const averageQuizScoreByCourse = new Map<number, number>();
+  for (const { courseId, scoreSum, scoreCount } of courseScores) {
+    totalScore += scoreSum;
+    totalScoreCount += scoreCount;
+    averageQuizScoreByCourse.set(courseId, scoreSum / scoreCount);
+  }
+
+  return {
+    averageQuizScore: totalScoreCount === 0 ? null : totalScore / totalScoreCount,
+    averageQuizScoreByCourse,
+  };
+}
 
 // ─── Quiz CRUD ───
 
