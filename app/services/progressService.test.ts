@@ -24,6 +24,7 @@ import {
   isLessonCompleted,
   getNextIncompleteLesson,
 } from "./progressService";
+import { enrollUser, findEnrollment, unenrollUser } from "./enrollmentService";
 
 // Helper to create a module with lessons in the test db
 function createModuleWithLessons(
@@ -68,6 +69,62 @@ describe("progressService", () => {
   });
 
   describe("markLessonComplete", () => {
+    it("records course completion when the student finishes the last lesson", () => {
+      const { user, course } = base;
+      const first = createModuleWithLessons(course.id, "First module", 1, 1);
+      const second = createModuleWithLessons(course.id, "Second module", 2, 1);
+      testDb
+        .insert(schema.quizzes)
+        .values({
+          lessonId: second.lessons[0].id,
+          title: "Final quiz",
+          passingScore: 80,
+        })
+        .run();
+      enrollUser(user.id, course.id, false, false);
+
+      markLessonComplete(user.id, first.lessons[0].id);
+      expect(findEnrollment(user.id, course.id)?.completedAt).toBeNull();
+
+      const finalProgress = markLessonComplete(user.id, second.lessons[0].id);
+      expect(finalProgress.completedAt).not.toBeNull();
+      expect(findEnrollment(user.id, course.id)?.completedAt).toBe(
+        finalProgress.completedAt
+      );
+    });
+
+    it("keeps the first completion timestamp for the life of the enrollment", () => {
+      const { user, course } = base;
+      const first = createModuleWithLessons(course.id, "First module", 1, 1);
+      enrollUser(user.id, course.id, false, false);
+
+      try {
+        vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+        markLessonComplete(user.id, first.lessons[0].id);
+
+        vi.setSystemTime(new Date("2026-01-02T00:00:00Z"));
+        markLessonComplete(user.id, first.lessons[0].id);
+        expect(findEnrollment(user.id, course.id)?.completedAt).toBe(
+          "2026-01-01T00:00:00.000Z"
+        );
+
+        const added = createModuleWithLessons(course.id, "Added module", 2, 1);
+        expect(findEnrollment(user.id, course.id)?.completedAt).toBe(
+          "2026-01-01T00:00:00.000Z"
+        );
+        markLessonComplete(user.id, added.lessons[0].id);
+        expect(findEnrollment(user.id, course.id)?.completedAt).toBe(
+          "2026-01-01T00:00:00.000Z"
+        );
+
+        unenrollUser(user.id, course.id);
+        enrollUser(user.id, course.id, false, false);
+        expect(findEnrollment(user.id, course.id)?.completedAt).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("marks a lesson as completed with a new progress record", () => {
       const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
 

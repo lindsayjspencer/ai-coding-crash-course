@@ -1,13 +1,13 @@
-import { eq, and, or, sql, desc } from "drizzle-orm";
+import { eq, and, or, sql, desc, isNull } from "drizzle-orm";
 import { db } from "~/db";
 import {
   lessonProgress,
   lessons,
   modules,
   courses,
-  enrollments,
   LessonProgressStatus,
 } from "~/db/schema";
+import { markEnrollmentComplete } from "~/services/enrollmentService";
 
 // ─── Progress Service ───
 // Handles lesson completion tracking and course progress calculation.
@@ -56,30 +56,57 @@ export function getLessonProgressForCourse(userId: number, courseId: number) {
 }
 
 export function markLessonComplete(userId: number, lessonId: number) {
-  const existing = getLessonProgress(userId, lessonId);
+  return db.transaction((tx) => {
+    const existing = getLessonProgress(userId, lessonId);
+    const completedAt = new Date().toISOString();
+    const completion = { status: LessonProgressStatus.Completed, completedAt };
 
-  if (existing) {
-    return db
-      .update(lessonProgress)
-      .set({
-        status: LessonProgressStatus.Completed,
-        completedAt: new Date().toISOString(),
-      })
-      .where(eq(lessonProgress.id, existing.id))
-      .returning()
+    const progress = existing
+      ? tx
+          .update(lessonProgress)
+          .set(completion)
+          .where(eq(lessonProgress.id, existing.id))
+          .returning()
+          .get()
+      : tx
+          .insert(lessonProgress)
+          .values({ userId, lessonId, ...completion })
+          .returning()
+          .get();
+
+    const lesson = tx
+      .select({ courseId: modules.courseId })
+      .from(lessons)
+      .innerJoin(modules, eq(lessons.moduleId, modules.id))
+      .where(eq(lessons.id, lessonId))
       .get();
-  }
 
-  return db
-    .insert(lessonProgress)
-    .values({
-      userId,
-      lessonId,
-      status: LessonProgressStatus.Completed,
-      completedAt: new Date().toISOString(),
-    })
-    .returning()
-    .get();
+    if (lesson) {
+      const unfinishedLesson = tx
+        .select({ id: lessons.id })
+        .from(lessons)
+        .innerJoin(modules, eq(lessons.moduleId, modules.id))
+        .leftJoin(
+          lessonProgress,
+          and(
+            eq(lessonProgress.lessonId, lessons.id),
+            eq(lessonProgress.userId, userId),
+            eq(lessonProgress.status, LessonProgressStatus.Completed)
+          )
+        )
+        .where(
+          and(eq(modules.courseId, lesson.courseId), isNull(lessonProgress.id))
+        )
+        .limit(1)
+        .get();
+
+      if (!unfinishedLesson) {
+        markEnrollmentComplete(userId, lesson.courseId, completedAt);
+      }
+    }
+
+    return progress;
+  }, { behavior: "immediate" });
 }
 
 export function markLessonInProgress(userId: number, lessonId: number) {

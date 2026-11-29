@@ -48,7 +48,7 @@ afterEach(() => {
   testDb.$client.close();
 });
 
-it("counts distinct students across owned courses and within each card, including archived courses", async () => {
+it("counts distinct students and weights completion by enrollment across owned courses", async () => {
   const [otherInstructor, archivedStudent, otherStudent] = testDb
     .insert(users)
     .values([
@@ -98,30 +98,44 @@ it("counts distinct students across owned courses and within each card, includin
   testDb
     .insert(enrollments)
     .values([
-      { courseId: base.course.id, userId: base.user.id },
+      {
+        courseId: base.course.id,
+        userId: base.user.id,
+        completedAt: "2026-01-02T00:00:00.000Z",
+      },
       { courseId: base.course.id, userId: base.user.id },
       { courseId: archivedCourse.id, userId: base.user.id },
       { courseId: archivedCourse.id, userId: archivedStudent.id },
-      { courseId: otherCourse.id, userId: otherStudent.id },
+      {
+        courseId: otherCourse.id,
+        userId: otherStudent.id,
+        completedAt: "2026-01-02T00:00:00.000Z",
+      },
     ])
     .run();
 
   const dashboard = await loadMyCourses(base.instructor.id);
-  expect(dashboard).toMatchObject({ overview: { enrollmentCount: 2 } });
-  expect(
-    dashboard.courses.map(({ id, enrollmentCount }) => [id, enrollmentCount])
-  ).toEqual(
-    expect.arrayContaining([
-      [base.course.id, 1],
-      [archivedCourse.id, 2],
-    ])
-  );
+  expect(dashboard).toMatchObject({
+    overview: { enrollmentCount: 2, completionRate: 33 },
+    courses: expect.arrayContaining([
+      expect.objectContaining({
+        id: base.course.id,
+        enrollmentCount: 1,
+        completionRate: 100,
+      }),
+      expect.objectContaining({
+        id: archivedCourse.id,
+        enrollmentCount: 2,
+        completionRate: 0,
+      }),
+    ]),
+  });
   expect(dashboard.courses).toHaveLength(2);
 
   const otherDashboard = await loadMyCourses(otherInstructor.id);
   expect(otherDashboard).toMatchObject({
-    overview: { enrollmentCount: 1 },
-    courses: [{ id: otherCourse.id, enrollmentCount: 1 }],
+    overview: { enrollmentCount: 1, completionRate: 100 },
+    courses: [{ id: otherCourse.id, enrollmentCount: 1, completionRate: 100 }],
   });
 });
 
@@ -186,8 +200,10 @@ it("reports recorded sales for the instructor's courses, including archived cour
 
 it("returns zero students and sales for a course with no enrollments or purchases", async () => {
   await expect(loadMyCourses(base.instructor.id)).resolves.toMatchObject({
-    overview: { enrollmentCount: 0, salesCents: 0 },
-    courses: [{ id: base.course.id, enrollmentCount: 0, salesCents: 0 }],
+    overview: { enrollmentCount: 0, salesCents: 0, completionRate: null },
+    courses: [
+      { id: base.course.id, enrollmentCount: 0, salesCents: 0, completionRate: null },
+    ],
   });
 });
 
@@ -203,7 +219,7 @@ it("returns zero students and sales for an instructor with no courses", async ()
     .get();
 
   await expect(loadMyCourses(instructor.id)).resolves.toEqual({
-    overview: { enrollmentCount: 0, salesCents: 0 },
+    overview: { enrollmentCount: 0, salesCents: 0, completionRate: null },
     courses: [],
   });
 });

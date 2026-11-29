@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { Route } from "./+types/instructor";
 import { getCoursesByInstructor, getLessonCountForCourse } from "~/services/courseService";
-import { getInstructorEnrollmentCounts } from "~/services/enrollmentService";
+import { getInstructorEnrollmentStats } from "~/services/enrollmentService";
 import { getInstructorCourseSales } from "~/services/purchaseService";
 import { getCurrentUserId } from "~/lib/session";
 import { formatDollars } from "~/lib/utils";
@@ -39,12 +39,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const instructorCourses = getCoursesByInstructor(currentUserId);
-  const { enrollmentCount, countsByCourse } =
-    getInstructorEnrollmentCounts(currentUserId);
+  const { enrollmentCount, completionRate, statsByCourse } =
+    getInstructorEnrollmentStats(currentUserId);
   const { salesCents, salesByCourse } = getInstructorCourseSales(currentUserId);
 
   const coursesWithStats = instructorCourses.map((course) => {
     const lessonCount = getLessonCountForCourse(course.id);
+    const enrollmentStats = statsByCourse.get(course.id);
 
     return {
       id: course.id,
@@ -54,14 +55,22 @@ export async function loader({ request }: Route.LoaderArgs) {
       status: course.status,
       coverImageUrl: course.coverImageUrl,
       lessonCount,
-      enrollmentCount: countsByCourse.get(course.id) ?? 0,
+      enrollmentCount: enrollmentStats?.enrollmentCount ?? 0,
+      completionRate: enrollmentStats?.completionRate ?? null,
       salesCents: salesByCourse.get(course.id) ?? 0,
       createdAt: course.createdAt,
       updatedAt: course.updatedAt,
     };
   });
 
-  return { overview: { enrollmentCount, salesCents }, courses: coursesWithStats };
+  return {
+    overview: { enrollmentCount, salesCents, completionRate },
+    courses: coursesWithStats,
+  };
+}
+
+function formatCompletionRate(rate: number | null) {
+  return rate === null ? "No enrollments yet" : `${rate}%`;
 }
 
 function statusBadge(status: string) {
@@ -105,6 +114,7 @@ export function HydrateFallback() {
           <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2">
             <Skeleton className="h-8 w-32" />
             <Skeleton className="h-8 w-32" />
+            <Skeleton className="h-8 w-32" />
           </div>
         </CardContent>
       </Card>
@@ -121,6 +131,7 @@ export function HydrateFallback() {
                 <Skeleton className="h-4 w-20" />
                 <Skeleton className="h-4 w-20" />
               </div>
+              <Skeleton className="mt-2 h-4 w-32" />
               <Skeleton className="mt-2 h-4 w-32" />
             </CardContent>
             <CardFooter>
@@ -177,6 +188,12 @@ export default function InstructorDashboard({
             <p className="flex items-baseline gap-2">
               <span className="text-2xl font-semibold">{formatDollars(overview.salesCents)}</span>
               <span className="text-sm text-muted-foreground">Course sales</span>
+            </p>
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-2xl font-semibold">
+                {formatCompletionRate(overview.completionRate)}
+              </span>
+              <span className="text-sm text-muted-foreground">Completion rate</span>
             </p>
           </div>
         </CardContent>
@@ -240,6 +257,12 @@ export default function InstructorDashboard({
                 </div>
                 <p className="mt-2 text-sm text-muted-foreground">
                   Course sales <span className="font-medium text-foreground">{formatDollars(course.salesCents)}</span>
+                </p>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Completion rate{" "}
+                  <span className="font-medium text-foreground">
+                    {formatCompletionRate(course.completionRate)}
+                  </span>
                 </p>
               </CardContent>
               <CardFooter className="flex-wrap gap-2">

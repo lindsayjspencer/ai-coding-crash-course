@@ -1380,21 +1380,35 @@ You've completed the Building REST APIs course. You now have the skills to build
 
   // ─── Enrollments ───
   // Varied enrollment patterns:
-  // - Emma: enrolled in both courses (nearly complete in course 1, mid-way in course 2)
+  // - Emma: enrolled in both courses (nearly complete in course 1, completed course 2)
   // - James: enrolled in course 1 only (completed)
   // - Olivia: enrolled in both courses (just started course 1, mid-way in course 2)
   // - Liam: enrolled in course 2 only (just started, abandoned)
   // - Sophia: enrolled in course 1 only (recently enrolled, barely started)
 
+  const emmaCourse2DaysEnrolled = 40;
+  const jamesCourse1DaysEnrolled = 45;
+  const emmaCourse2CompletionDates = course2LessonIds.map((_, i) =>
+    daysAgo(emmaCourse2DaysEnrolled - i)
+  );
+  const jamesCourse1CompletionDates = course1LessonIds.map((_, i) =>
+    daysAgo(jamesCourse1DaysEnrolled - i)
+  );
+
   db.insert(schema.enrollments)
     .values([
       { userId: students[0].id, courseId: course1.id, enrolledAt: daysAgo(50) },
-      { userId: students[0].id, courseId: course2.id, enrolledAt: daysAgo(40) },
+      {
+        userId: students[0].id,
+        courseId: course2.id,
+        enrolledAt: daysAgo(emmaCourse2DaysEnrolled),
+        completedAt: emmaCourse2CompletionDates.at(-1),
+      },
       {
         userId: students[1].id,
         courseId: course1.id,
-        enrolledAt: daysAgo(45),
-        completedAt: daysAgo(10),
+        enrolledAt: daysAgo(jamesCourse1DaysEnrolled),
+        completedAt: jamesCourse1CompletionDates.at(-1),
       },
       { userId: students[2].id, courseId: course1.id, enrolledAt: daysAgo(35) },
       { userId: students[2].id, courseId: course2.id, enrolledAt: daysAgo(30) },
@@ -1595,14 +1609,14 @@ You've completed the Building REST APIs course. You now have the skills to build
   function markComplete(
     userId: number,
     lessonId: number,
-    daysAgoCompleted: number
+    completedAt: string
   ) {
     db.insert(schema.lessonProgress)
       .values({
         userId,
         lessonId,
         status: LessonProgressStatus.Completed,
-        completedAt: daysAgo(daysAgoCompleted),
+        completedAt,
       })
       .run();
   }
@@ -1619,39 +1633,38 @@ You've completed the Building REST APIs course. You now have the skills to build
 
   // Emma (students[0]) — nearly complete in course 1 (17 of 19 lessons done)
   for (let i = 0; i < 17; i++) {
-    markComplete(students[0].id, course1LessonIds[i], 50 - i);
+    markComplete(students[0].id, course1LessonIds[i], daysAgo(50 - i));
   }
   markInProgress(students[0].id, course1LessonIds[17]);
 
-  // Emma — mid-way through course 2 (10 of 20 lessons done)
-  for (let i = 0; i < 10; i++) {
-    markComplete(students[0].id, course2LessonIds[i], 40 - i);
+  // Emma — completed all of course 2
+  for (const [i, completedAt] of emmaCourse2CompletionDates.entries()) {
+    markComplete(students[0].id, course2LessonIds[i], completedAt);
   }
-  markInProgress(students[0].id, course2LessonIds[10]);
 
   // James (students[1]) — completed all of course 1
-  for (let i = 0; i < course1LessonIds.length; i++) {
-    markComplete(students[1].id, course1LessonIds[i], 45 - i);
+  for (const [i, completedAt] of jamesCourse1CompletionDates.entries()) {
+    markComplete(students[1].id, course1LessonIds[i], completedAt);
   }
 
   // Olivia (students[2]) — just started course 1 (3 lessons done)
   for (let i = 0; i < 3; i++) {
-    markComplete(students[2].id, course1LessonIds[i], 30 - i);
+    markComplete(students[2].id, course1LessonIds[i], daysAgo(30 - i));
   }
   markInProgress(students[2].id, course1LessonIds[3]);
 
   // Olivia — mid-way through course 2 (8 lessons done)
   for (let i = 0; i < 8; i++) {
-    markComplete(students[2].id, course2LessonIds[i], 28 - i);
+    markComplete(students[2].id, course2LessonIds[i], daysAgo(28 - i));
   }
 
   // Liam (students[3]) — just started course 2, abandoned (2 lessons done)
   for (let i = 0; i < 2; i++) {
-    markComplete(students[3].id, course2LessonIds[i], 22 - i);
+    markComplete(students[3].id, course2LessonIds[i], daysAgo(22 - i));
   }
 
   // Sophia (students[4]) — barely started course 1 (1 lesson done)
-  markComplete(students[4].id, course1LessonIds[0], 12);
+  markComplete(students[4].id, course1LessonIds[0], daysAgo(12));
   markInProgress(students[4].id, course1LessonIds[1]);
 
   console.log("Created lesson progress records.");

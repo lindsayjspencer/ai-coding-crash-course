@@ -43,9 +43,22 @@ export function getEnrollmentCountForCourse(courseId: number) {
   return result?.count ?? 0;
 }
 
-export function getInstructorEnrollmentCounts(instructorId: number) {
+function calculateCompletionRate(
+  completedCount: number,
+  enrollmentCount: number
+) {
+  return enrollmentCount === 0
+    ? null
+    : Math.round((completedCount / enrollmentCount) * 100);
+}
+
+export function getInstructorEnrollmentStats(instructorId: number) {
   const ownedEnrollments = db
-    .select({ courseId: enrollments.courseId, userId: enrollments.userId })
+    .select({
+      courseId: enrollments.courseId,
+      userId: enrollments.userId,
+      completedAt: enrollments.completedAt,
+    })
     .from(enrollments)
     .innerJoin(courses, eq(enrollments.courseId, courses.id))
     .where(eq(courses.instructorId, instructorId))
@@ -60,19 +73,34 @@ export function getInstructorEnrollmentCounts(instructorId: number) {
     .select({
       courseId: ownedEnrollments.courseId,
       enrollmentCount: countDistinct(ownedEnrollments.userId),
+      completedCount: countDistinct(sql`
+        case when ${ownedEnrollments.completedAt} is not null
+          then ${ownedEnrollments.userId} end
+      `),
     })
     .from(ownedEnrollments)
     .groupBy(ownedEnrollments.courseId)
     .all();
 
+  let totalEnrollments = 0;
+  let totalCompleted = 0;
+  const statsByCourse = new Map<
+    number,
+    { enrollmentCount: number; completionRate: number | null }
+  >();
+  for (const { courseId, enrollmentCount, completedCount } of courseCounts) {
+    totalEnrollments += enrollmentCount;
+    totalCompleted += completedCount;
+    statsByCourse.set(courseId, {
+      enrollmentCount,
+      completionRate: calculateCompletionRate(completedCount, enrollmentCount),
+    });
+  }
+
   return {
     enrollmentCount: total?.enrollmentCount ?? 0,
-    countsByCourse: new Map(
-      courseCounts.map(({ courseId, enrollmentCount }) => [
-        courseId,
-        enrollmentCount,
-      ]),
-    ),
+    completionRate: calculateCompletionRate(totalCompleted, totalEnrollments),
+    statsByCourse,
   };
 }
 
@@ -143,10 +171,16 @@ export function unenrollUser(userId: number, courseId: number) {
     .get();
 }
 
-export function markEnrollmentComplete(userId: number, courseId: number) {
+export function markEnrollmentComplete(
+  userId: number,
+  courseId: number,
+  completedAt = new Date().toISOString()
+) {
   return db
     .update(enrollments)
-    .set({ completedAt: new Date().toISOString() })
+    .set({
+      completedAt: sql`coalesce(${enrollments.completedAt}, ${completedAt})`,
+    })
     .where(
       and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
     )
