@@ -11,7 +11,7 @@ import { getUserById } from "~/services/userService";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
-import { AlertTriangle, BookOpen, GraduationCap, Plus, Users } from "lucide-react";
+import { AlertTriangle, BarChart3, BookOpen, GraduationCap, Plus, Users } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { CourseComparison } from "~/components/instructor/course-comparison";
 import { CourseTrend } from "~/components/instructor/course-trend";
@@ -323,6 +323,12 @@ export default function InstructorDashboard({
                   <Link to={`/instructor/${course.id}/students`}>
                     <Users className="size-4" />
                     View students
+                  </Link>
+                </Button>
+                <Button asChild className="flex-1" variant="outline">
+                  <Link to={`/instructor/${course.id}/analytics`}>
+                    <BarChart3 className="size-4" />
+                    Analytics
                   </Link>
                 </Button>
               </CardFooter>
