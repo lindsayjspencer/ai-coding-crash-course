@@ -49,10 +49,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   testDb.$client.close();
 });
 
 it("counts distinct students and weights completion by enrollment across owned courses", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-03T13:30:00.500Z"));
+  const enrolledAt = "2026-01-01T00:00:00.000Z";
+
   const [otherInstructor, archivedStudent, otherStudent] = testDb
     .insert(users)
     .values([
@@ -105,14 +110,16 @@ it("counts distinct students and weights completion by enrollment across owned c
       {
         courseId: base.course.id,
         userId: base.user.id,
+        enrolledAt,
         completedAt: "2026-01-02T00:00:00.000Z",
       },
       { courseId: base.course.id, userId: base.user.id },
-      { courseId: archivedCourse.id, userId: base.user.id },
-      { courseId: archivedCourse.id, userId: archivedStudent.id },
+      { courseId: archivedCourse.id, userId: base.user.id, enrolledAt },
+      { courseId: archivedCourse.id, userId: archivedStudent.id, enrolledAt },
       {
         courseId: otherCourse.id,
         userId: otherStudent.id,
+        enrolledAt,
         completedAt: "2026-01-02T00:00:00.000Z",
       },
     ])
@@ -131,6 +138,7 @@ it("counts distinct students and weights completion by enrollment across owned c
         id: archivedCourse.id,
         enrollmentCount: 2,
         completionRate: 0,
+        completionWithin30Days: { completedCount: 0, eligibleCount: 2 },
       }),
     ]),
   });
@@ -139,7 +147,66 @@ it("counts distinct students and weights completion by enrollment across owned c
   const otherDashboard = await loadMyCourses(otherInstructor.id);
   expect(otherDashboard).toMatchObject({
     overview: { enrollmentCount: 1, completionRate: 100 },
-    courses: [{ id: otherCourse.id, enrollmentCount: 1, completionRate: 100 }],
+    courses: [
+      {
+        id: otherCourse.id,
+        enrollmentCount: 1,
+        completionRate: 100,
+        completionWithin30Days: { completedCount: 1, eligibleCount: 1 },
+      },
+    ],
+  });
+});
+
+it("counts distinct learners who have had 30 days to finish and completed within that window", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-03T13:30:00.500Z"));
+
+  const [lateStudent, recentStudent, invalidStudent] = testDb
+    .insert(users)
+    .values([
+      { name: "Late", email: "late@example.com", role: UserRole.Student },
+      { name: "Recent", email: "recent@example.com", role: UserRole.Student },
+      { name: "Invalid", email: "invalid@example.com", role: UserRole.Student },
+    ])
+    .returning()
+    .all();
+  const enrolledAt = "2026-02-01T13:30:00.500Z";
+  const completedAt = "2026-03-03T13:30:00.500Z";
+
+  testDb.insert(enrollments).values([
+    { courseId: base.course.id, userId: base.user.id, enrolledAt, completedAt },
+    { courseId: base.course.id, userId: base.user.id, enrolledAt },
+    {
+      courseId: base.course.id,
+      userId: lateStudent.id,
+      enrolledAt: "2026-02-01T13:30:00.499Z",
+      completedAt,
+    },
+    {
+      courseId: base.course.id,
+      userId: recentStudent.id,
+      enrolledAt: "2026-02-01T13:30:00.501Z",
+      completedAt,
+    },
+    {
+      courseId: base.course.id,
+      userId: invalidStudent.id,
+      enrolledAt,
+      completedAt: "2026-02-01T13:30:00.499Z",
+    },
+  ]).run();
+
+  await expect(loadMyCourses(base.instructor.id)).resolves.toMatchObject({
+    overview: { enrollmentCount: 4, completionRate: 100 },
+    courses: [
+      {
+        id: base.course.id,
+        enrollmentCount: 4,
+        completionRate: 100,
+        completionWithin30Days: { completedCount: 1, eligibleCount: 3 },
+      },
+    ],
   });
 });
 
@@ -309,7 +376,14 @@ it("returns zero students and sales and no quiz average for an empty course", as
   await expect(loadMyCourses(base.instructor.id)).resolves.toMatchObject({
     overview: { enrollmentCount: 0, salesCents: 0, completionRate: null, averageQuizScore: null },
     courses: [
-      { id: base.course.id, enrollmentCount: 0, salesCents: 0, completionRate: null, averageQuizScore: null },
+      {
+        id: base.course.id,
+        enrollmentCount: 0,
+        salesCents: 0,
+        completionRate: null,
+        averageQuizScore: null,
+        completionWithin30Days: { completedCount: 0, eligibleCount: 0 },
+      },
     ],
   });
 });

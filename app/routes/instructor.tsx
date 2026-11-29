@@ -12,6 +12,7 @@ import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BookOpen, GraduationCap, Plus, Users } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
+import { CourseComparison } from "~/components/instructor/course-comparison";
 import { data, isRouteErrorResponse } from "react-router";
 import { CourseStatus, UserRole } from "~/db/schema";
 
@@ -60,6 +61,10 @@ export async function loader({ request }: Route.LoaderArgs) {
       lessonCount,
       enrollmentCount: enrollmentStats?.enrollmentCount ?? 0,
       completionRate: enrollmentStats?.completionRate ?? null,
+      completionWithin30Days: enrollmentStats?.completionWithin30Days ?? {
+        completedCount: 0,
+        eligibleCount: 0,
+      },
       salesCents: salesByCourse.get(course.id) ?? 0,
       averageQuizScore: averageQuizScoreByCourse.get(course.id) ?? null,
       createdAt: course.createdAt,
@@ -214,6 +219,8 @@ export default function InstructorDashboard({
           </div>
         </CardContent>
       </Card>
+
+      {courses.length > 0 && <CourseComparison courses={courses} />}
 
       {courses.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">
