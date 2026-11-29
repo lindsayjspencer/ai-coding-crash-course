@@ -1,10 +1,12 @@
-import { useSearchParams } from "react-router";
+import { useNavigation, useSearchParams } from "react-router";
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { CourseStatus } from "~/db/schema";
-import type { getInstructorEnrollmentTrend } from "~/services/instructorTrendService";
+import { formatDollars } from "~/lib/utils";
+import type { getInstructorTrend } from "~/services/instructorTrendService";
 
 type CourseTrendProps = {
-  trend: ReturnType<typeof getInstructorEnrollmentTrend>;
+  trend: ReturnType<typeof getInstructorTrend>;
   courses: { id: number; title: string; status: CourseStatus }[];
 };
 
@@ -29,12 +31,20 @@ const selectClassName =
 
 export function CourseTrend({ trend, courses }: CourseTrendProps) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const intervalName = trend.interval === "month" ? "month" : "week";
+  const navigation = useNavigation();
+  const isSales = trend.measure === "sales";
+  const measureLabel = isSales ? "Course sales" : "Enrollments";
+  const formatValue = isSales ? formatDollars : number.format;
   const formatLabel = trend.interval === "month" ? monthlyLabel : weeklyLabel;
   const maximum = Math.max(1, ...trend.buckets.map(({ value }) => value));
 
-  function updateFilter(name: "courseId" | "interval", value: string) {
-    const params = new URLSearchParams(searchParams);
+  function updateFilter(
+    name: "courseId" | "interval" | "measure",
+    value: string
+  ) {
+    const params = new URLSearchParams(
+      navigation.location?.search ?? searchParams
+    );
     if (value) {
       params.set(name, value);
     } else {
@@ -46,7 +56,31 @@ export function CourseTrend({ trend, courses }: CourseTrendProps) {
   return (
     <Card className="mb-8">
       <CardHeader className="gap-4">
-        <h2 className="font-semibold">Enrollment trend</h2>
+        <h2 className="font-semibold">Course activity</h2>
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label="Trend measure"
+        >
+          <Button
+            size="sm"
+            type="button"
+            variant={isSales ? "outline" : "default"}
+            aria-pressed={!isSales}
+            onClick={() => updateFilter("measure", "")}
+          >
+            Enrollments
+          </Button>
+          <Button
+            size="sm"
+            type="button"
+            variant={isSales ? "default" : "outline"}
+            aria-pressed={isSales}
+            onClick={() => updateFilter("measure", "sales")}
+          >
+            Course sales
+          </Button>
+        </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex max-w-full flex-col gap-1 text-sm font-medium text-muted-foreground">
             Course
@@ -80,13 +114,13 @@ export function CourseTrend({ trend, courses }: CourseTrendProps) {
       <CardContent>
         <div
           role="region"
-          aria-label={`Enrollments by ${intervalName}`}
+          aria-label={`${measureLabel} by ${trend.interval}`}
           tabIndex={0}
           className="overflow-x-auto rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
         >
           <ol
             role="list"
-            className="grid min-w-[40rem] grid-cols-12 pt-7 text-center"
+            className="grid min-w-[46rem] grid-cols-12 pt-7 text-center"
           >
             {trend.buckets.map(({ startDate, value }) => {
               const start = new Date(startDate);
@@ -115,7 +149,7 @@ export function CourseTrend({ trend, courses }: CourseTrendProps) {
                         className="mx-auto size-full max-w-10 rounded-t-md bg-chart-2"
                       />
                       <span className="absolute inset-x-0 bottom-full mb-1 text-xs font-medium tabular-nums">
-                        {number.format(value)}
+                        {formatValue(value)}
                       </span>
                     </div>
                   </div>
