@@ -10,6 +10,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { db } from "~/db";
+import { sqliteUtcTimestamp } from "~/db/sqlite-utc-timestamp";
 import {
   enrollments,
   LessonProgressStatus,
@@ -22,7 +23,7 @@ import {
 
 export type EnrollmentCohort = "all" | "last-90-days";
 
-const enrolledAt = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.enrolledAt})`;
+const enrolledAt = sqliteUtcTimestamp(enrollments.enrolledAt);
 
 function enrollmentCohortCondition(cohort: EnrollmentCohort, now: Date) {
   if (cohort === "all") return undefined;
@@ -87,7 +88,7 @@ export function getCourseQuizAnalytics(
   cohort: EnrollmentCohort,
   now: Date
 ) {
-  const attemptedAt = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${quizAttempts.attemptedAt})`;
+  const attemptedAt = sqliteUtcTimestamp(quizAttempts.attemptedAt);
   const eligibleEnrollment = db
     .select({ id: enrollments.id })
     .from(enrollments)

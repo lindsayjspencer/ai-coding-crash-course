@@ -1,12 +1,12 @@
 import { and, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "~/db";
+import { sqliteUtcTimestamp } from "~/db/sqlite-utc-timestamp";
 import { courses, enrollments, purchases } from "~/db/schema";
 
 export type TrendInterval = "month" | "week";
 export type TrendMeasure = "enrollments" | "sales";
 
 const PERIOD_COUNT = 12;
-const SQLITE_UTC_TIMESTAMP = "%Y-%m-%dT%H:%M:%fZ";
 
 function getPeriodStart(date: Date, interval: TrendInterval) {
   const start = new Date(date.getTime());
@@ -40,7 +40,7 @@ function getEnrollmentEntries(
   through: string
 ) {
   // A current learner/course pair belongs to the earliest of its enrollment dates.
-  const firstEnrollment = sql<string>`min(strftime(${SQLITE_UTC_TIMESTAMP}, ${enrollments.enrolledAt}))`;
+  const firstEnrollment = sql<string>`min(${sqliteUtcTimestamp(enrollments.enrolledAt)})`;
   return db
     .select({ date: firstEnrollment, value: sql<number>`1` })
     .from(enrollments)
@@ -56,7 +56,7 @@ function getSalesEntries(
   from: string,
   through: string
 ) {
-  const purchasedAt = sql<string>`strftime(${SQLITE_UTC_TIMESTAMP}, ${purchases.createdAt})`;
+  const purchasedAt = sqliteUtcTimestamp(purchases.createdAt);
   return db
     .select({ date: purchasedAt, value: purchases.amountPaid })
     .from(purchases)

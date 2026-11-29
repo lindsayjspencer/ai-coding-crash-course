@@ -1,5 +1,6 @@
 import { eq, and, sql, countDistinct } from "drizzle-orm";
 import { db } from "~/db";
+import { sqliteUtcTimestamp } from "~/db/sqlite-utc-timestamp";
 import {
   enrollments,
   courses,
@@ -54,9 +55,9 @@ function calculateCompletionRate(
 
 export function getInstructorEnrollmentStats(instructorId: number) {
   const now = new Date().toISOString();
-  const startedAt = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.enrolledAt})`;
-  const deadline = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.enrolledAt}, '+30 days')`;
-  const completedAt = sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${enrollments.completedAt})`;
+  const startedAt = sqliteUtcTimestamp(enrollments.enrolledAt);
+  const deadline = sqliteUtcTimestamp(enrollments.enrolledAt, "+30 days");
+  const completedAt = sqliteUtcTimestamp(enrollments.completedAt);
 
   const ownedEnrollments = db
     .select({
